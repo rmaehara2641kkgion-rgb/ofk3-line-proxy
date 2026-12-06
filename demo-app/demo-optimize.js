@@ -150,11 +150,21 @@
 
   var bound = false;
   var assignLabelInstalled = false;
-  var ASSIGN_LABEL_BOXES = { 'as-suggest-results': true, 'as-manifest-summary': true };
+  var ASSIGN_LABEL_BOXES = {
+    'as-suggest-results': true,
+    'as-manifest-summary': true,
+    'wh60-rolling-subpanel': true
+  };
+  var alertWrapped = false;
 
   function relabelDemoAssignText(value) {
-    if (typeof value !== 'string' || value.indexOf('GDSアサイン') < 0) return value;
-    return value.split('GDSアサイン').join('標準アサイン');
+    if (typeof value !== 'string' || value.indexOf('GDS') < 0) return value;
+    var next = value
+      .split('GDSアサイン').join('標準アサイン')
+      .split('現在GDSにアサイン').join('現在標準アサイン')
+      .split('GDS対象外').join('標準アサイン対象外');
+    if (next.indexOf('GDS') >= 0) next = next.split('GDS').join('標準アサイン');
+    return next;
   }
 
   function installAssignDisplayLabel() {
@@ -171,6 +181,23 @@
       }
     });
     assignLabelInstalled = true;
+    if (root && typeof root.alert === 'function' && !alertWrapped) {
+      var origAlert = root.alert;
+      root.alert = function (message) {
+        var args = Array.prototype.slice.call(arguments);
+        if (args.length) args[0] = relabelDemoAssignText(args[0]);
+        return origAlert.apply(root, args);
+      };
+      alertWrapped = true;
+    }
+    if (typeof document !== 'undefined') {
+      Object.keys(ASSIGN_LABEL_BOXES).forEach(function (id) {
+        var node = document.getElementById(id);
+        if (node && typeof node.innerHTML === 'string' && node.innerHTML.indexOf('GDS') >= 0) {
+          node.innerHTML = node.innerHTML;
+        }
+      });
+    }
   }
 
   function removeDemoAssignments() {

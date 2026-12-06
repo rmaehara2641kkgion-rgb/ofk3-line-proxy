@@ -94,10 +94,14 @@ assert(areaAt >= 0 && assignAt > areaAt, '経験一覧の前に area-experience-
 
 assert(DemoOptimize.relabelDemoAssignText('GDSアサイン：4') === '標準アサイン：4', '表示名を標準アサインにする');
 assert(DemoOptimize.relabelDemoAssignText('コース交換最適化（GDSアサイン対象）') === 'コース交換最適化（標準アサイン対象）', '対象の表示名も替える');
+assert(DemoOptimize.relabelDemoAssignText('GDS対象外：0') === '標準アサイン対象外：0', '対象外も標準アサインに揃える');
+assert(DemoOptimize.relabelDemoAssignText('※ 最適化は現在GDSにアサインされているルートのみ対象です') === '※ 最適化は現在標準アサインされているルートのみ対象です', '注記も標準アサインに揃える');
+assert(DemoOptimize.relabelDemoAssignText('ダッシュボードでGDSの「ドライバー別配送データ」') === 'ダッシュボードで標準アサインの「ドライバー別配送データ」', '読込案内も標準アサインに揃える');
+assert(DemoOptimize.relabelDemoAssignText('DSP別シート（GDS等）') === 'DSP別シート（標準アサイン等）', 'シフト案内も標準アサインに揃える');
+assert(DemoOptimize.relabelDemoAssignText('GDS Service Details Reportの形式ではありません') === '標準アサイン Service Details Reportの形式ではありません', '形式エラーも標準アサインに揃える');
 assert(DemoOptimize.relabelDemoAssignText('gdsAssignmentCount') === 'gdsAssignmentCount', '内部識別子は維持');
-assert(DemoOptimize.relabelDemoAssignText('GDS対象外') === 'GDS対象外', '別ラベルは対象外');
 var assignSource = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../assign-support.js'), 'utf8');
-assert(assignSource.indexOf('GDSアサイン') >= 0, '本番の表示文字列は変更しない');
+assert(assignSource.indexOf('GDSアサイン') >= 0 && assignSource.indexOf('GDS対象外') >= 0, '本番の表示文字列は変更しない');
 
 var partnerNames = ['GDSダイレクト', 'GDS管理', 'GDSパート', 'ファンタジスタ', 'LINGｓ', 'AE物流', 'OFK6', 'シティーアクト', 'AGENTLINE', 'JHS'];
 var delivered = [
