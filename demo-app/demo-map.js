@@ -130,25 +130,203 @@
     );
   }
 
+  var demoMap = null;
+  var programmaticClick = false;
+  var mapHooksReady = false;
+
+  function markerHtml(options) {
+    return (options && options.icon && options.icon.options && options.icon.options.html) || '';
+  }
+
+  function collectVisible(map) {
+    var points = [];
+    if (!map || typeof map.eachLayer !== 'function') return points;
+    map.eachLayer(function (layer) {
+      if (!layer || typeof layer.eachLayer !== 'function') return;
+      layer.eachLayer(function (marker) {
+        if (!marker || marker.__demoFaded || typeof marker.getLatLng !== 'function') return;
+        points.push(marker.getLatLng());
+      });
+    });
+    return points;
+  }
+
+  function installMapHooks() {
+    if (mapHooksReady || !root.L || typeof root.L.marker !== 'function' || typeof root.L.map !== 'function') return;
+    mapHooksReady = true;
+    var origMarker = root.L.marker;
+    root.L.marker = function (latlng, options) {
+      var marker = origMarker(latlng, options);
+      marker.__demoFaded = /opacity:\s*0\.(28|35)/.test(markerHtml(options));
+      var origOnAdd = marker.onAdd;
+      marker.onAdd = function () {
+        var result = origOnAdd.apply(this, arguments);
+        if (this.__demoFaded && this._icon) this._icon.style.display = 'none';
+        return result;
+      };
+      return marker;
+    };
+    var origMap = root.L.map;
+    root.L.map = function (el, opts) {
+      var map = origMap(el, opts);
+      var container = map.getContainer && map.getContainer();
+      if (container && container.id === 'ofk3-dmap-canvas') {
+        demoMap = map;
+        var origFit = map.fitBounds;
+        map.fitBounds = function (bounds, options) {
+          var visible = collectVisible(map);
+          if (!visible.length || !root.L.latLngBounds) return origFit.apply(map, arguments);
+          return origFit.call(map, root.L.latLngBounds(visible), options || { padding: [28, 28] });
+        };
+        map.on('popupopen', function () {
+          root.__demoMarkerHintDone = true;
+          syncHints();
+        });
+      }
+      return map;
+    };
+  }
+
+  function selectedRouteCode() {
+    if (typeof document === 'undefined') return '';
+    var buttons = document.querySelectorAll('#ofk3-dmap-legend [data-dmap-route]');
+    var solid = [];
+    var dim = false;
+    var i;
+    for (i = 0; i < buttons.length; i++) {
+      var opacity = buttons[i].style.opacity;
+      if (opacity === '.55' || opacity === '0.55') dim = true;
+      else solid.push(buttons[i].getAttribute('data-dmap-route') || '');
+    }
+    if (dim && solid.length === 1) return solid[0];
+    return '';
+  }
+
+  function routeButton(code) {
+    var buttons = document.querySelectorAll('#ofk3-dmap-legend [data-dmap-route]');
+    var i;
+    for (i = 0; i < buttons.length; i++) {
+      if (buttons[i].getAttribute('data-dmap-route') === code) return buttons[i];
+    }
+    return null;
+  }
+
+  function fitDemoMap() {
+    if (!demoMap) return;
+    var visible = collectVisible(demoMap);
+    if (visible.length && root.L && root.L.latLngBounds) {
+      demoMap.fitBounds(root.L.latLngBounds(visible), { padding: [28, 28] });
+    }
+  }
+
+  function syncHints() {
+    if (typeof document === 'undefined') return;
+    var course = document.getElementById('demo-dmap-course-hint');
+    var marker = document.getElementById('demo-dmap-marker-hint');
+    if (course) course.style.display = root.__demoCourseHintDone ? 'none' : 'block';
+    if (marker) marker.style.display = root.__demoMarkerHintDone ? 'none' : 'block';
+  }
+
+  function finishDashboardHint() {
+    root.__demoMapHintDone = true;
+    var hint = document.getElementById('demo-map-open-hint');
+    if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+  }
+
   function focusRoute(routeCode) {
     if (!routeCode || typeof document === 'undefined') return;
-    var button = document.querySelector('[data-dmap-route="' + routeCode + '"]');
-    if (button) button.click();
+    var button = routeButton(routeCode) || document.querySelector('[data-dmap-route="' + routeCode + '"]');
+    if (!button) return;
+    programmaticClick = true;
+    button.click();
+    programmaticClick = false;
+  }
+
+  function showAllRoutes() {
+    var code = selectedRouteCode();
+    var button = code ? routeButton(code) : null;
+    if (button) {
+      programmaticClick = true;
+      button.click();
+      programmaticClick = false;
+    }
+    root.__demoCourseHintDone = true;
+    syncHints();
+    fitDemoMap();
+  }
+
+  function bindMapChrome() {
+    if (typeof document === 'undefined' || bindMapChrome.done) return;
+    var overlay = document.getElementById('ofk3-delivery-map-overlay');
+    if (!overlay) return;
+    bindMapChrome.done = true;
+    var showAll = document.getElementById('demo-dmap-show-all');
+    if (showAll) {
+      showAll.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showAllRoutes();
+      });
+    }
+    overlay.addEventListener('click', function (ev) {
+      var target = ev.target;
+      if (!target || !target.closest) return;
+      if (target.closest('#demo-dmap-show-all')) return;
+      var modeButton = target.closest('[data-dmap-mode]');
+      if (modeButton) {
+        var keep = selectedRouteCode();
+        setTimeout(function () {
+          if (keep && selectedRouteCode() !== keep) {
+            var button = routeButton(keep);
+            if (button) {
+              programmaticClick = true;
+              button.click();
+              programmaticClick = false;
+            }
+          }
+          syncHints();
+          fitDemoMap();
+        }, 0);
+        return;
+      }
+      if (target.closest('[data-dmap-route]')) {
+        if (!programmaticClick) root.__demoCourseHintDone = true;
+        setTimeout(function () {
+          syncHints();
+          fitDemoMap();
+        }, 0);
+      }
+    }, true);
   }
 
   function open(routeCode, sources) {
     if (!root.OFK3DeliveryMap || typeof root.OFK3DeliveryMap.open !== 'function') return;
+    installMapHooks();
+    bindMapChrome();
     var model = currentModel(sources);
     install(model, sources && sources.timeWindows);
     root.OFK3DeliveryMap.open('routeSequence');
     focusRoute(routeCode);
+    finishDashboardHint();
+    syncHints();
+    fitDemoMap();
   }
 
   function openTimeWindow(sources) {
     if (!root.OFK3DeliveryMap || typeof root.OFK3DeliveryMap.open !== 'function') return;
+    installMapHooks();
+    bindMapChrome();
     var model = currentModel(sources);
     install(model, sources && sources.timeWindows);
     root.OFK3DeliveryMap.open('tw-extract');
+    finishDashboardHint();
+    syncHints();
+    fitDemoMap();
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindMapChrome);
+    else bindMapChrome();
   }
 
   return {

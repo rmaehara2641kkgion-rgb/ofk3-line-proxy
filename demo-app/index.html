@@ -2977,19 +2977,22 @@
   <script src="/demo-rolling.js?v=20261206-phase35"></script>
   <script src="/cortex-route-sequence.js?v=20260921-7"></script>
   <script src="/ofk3-delivery-map.js?v=20260921-7"></script>
-  <script src="/demo-map.js?v=20261206-phase2b"></script>
+  <script src="/demo-map.js?v=20261206-phase38"></script>
   <script src="/area-experience-core.js?v=20261206-phase35"></script>
   <script src="/assign-support-core.js?v=20260826-5"></script>
   <script src="/assign-support.js?v=20260826-5"></script>
-  <script src="/demo-optimize.js?v=20261206-phase3c"></script>
+  <script src="/demo-optimize.js?v=20261206-phase38"></script>
   <div id="ofk3-delivery-map-overlay" style="display:none;position:fixed;right:14px;bottom:14px;z-index:99998;width:min(920px,calc(100vw - 20px));max-height:80vh;overflow:auto;background:#fff;color:#111;border:1px solid #d1d5db;border-radius:12px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.22);">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
       <b>配送MAP</b>
       <button type="button" id="ofk3-dmap-btn-sequence" data-dmap-mode="routeSequence" class="px-3 py-1.5 rounded-lg text-xs font-bold">🗺 巡回順</button>
       <button type="button" id="ofk3-dmap-btn-priority" data-dmap-mode="priority" class="px-3 py-1.5 rounded-lg text-xs font-bold">🔴 13:00必達</button>
       <button type="button" id="ofk3-dmap-btn-all" data-dmap-mode="allTimeWindow" class="px-3 py-1.5 rounded-lg text-xs font-bold">🔵 全時間指定</button>
+      <button type="button" id="demo-dmap-show-all" class="px-3 py-1.5 rounded-lg text-xs font-bold" style="background:#e5e7eb;color:#111;">全コース表示</button>
       <button type="button" data-dmap="close" style="margin-left:auto" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-gray-200">閉じる</button>
     </div>
+    <p id="demo-dmap-course-hint" class="text-xs font-medium mb-1" style="color:#1d4ed8;display:none;">↓ コースを選ぶと、そのコースだけ表示されます</p>
+    <p id="demo-dmap-marker-hint" class="text-xs font-medium mb-2" style="color:#1d4ed8;display:none;">ピンをクリックすると配送詳細を確認できます</p>
     <p id="ofk3-dmap-status" class="text-xs text-ink-lighter mb-2"></p>
     <p id="ofk3-dmap-route-info" class="text-xs text-ink mb-2" style="display:none;"></p>
     <div id="ofk3-dmap-legend" class="flex flex-wrap gap-1 mb-2"></div>
@@ -3857,6 +3860,7 @@ var driverDB = {};
           </td>
           <td class="px-4 py-2.5 text-center">
             <button onclick="openDeliveryMap('${route.routeCode}')" class="text-xs px-2 py-1 rounded bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors" title="${DEMO_MODE ? 'クリックでMAP表示（デモ）' : '配送MAP'}">🗺</button>
+            ${(typeof DEMO_MODE !== 'undefined' && DEMO_MODE && i === 0 && !window.__demoMapHintDone) ? '<div id="demo-map-open-hint" style="color:#1d4ed8;font-size:11px;font-weight:600;margin-top:4px;white-space:nowrap;">↑ クリックして配送ルートを確認</div>' : ''}
             ${DEMO_MODE ? '<div class="text-[10px] leading-tight text-amber-600 font-bold">クリック</div>' : ''}
           </td>
         </tr>`;

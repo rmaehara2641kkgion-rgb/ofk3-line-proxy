@@ -28,6 +28,42 @@
     };
   }
 
+  var FLEET_AREAS = ['姪浜', '愛宕', '福重', '室見', '今宿', '周船寺'];
+
+  function buildFleetExperienceRecords(drivers) {
+    var list = drivers || [];
+    var records = [];
+    var i;
+    var a;
+    for (i = 0; i < list.length; i++) {
+      var driver = list[i];
+      if (!driver || !driver.tid) continue;
+      var areaCount = 2 + (i % 4);
+      var name = driver.name || driver.driverName || '';
+      for (a = 0; a < areaCount; a++) {
+        var area = FLEET_AREAS[(i + a) % FLEET_AREAS.length];
+        var days = 1 + ((i * 17 + a * 13 + 5) % 60);
+        var primary = Math.max(1, Math.round(days * 0.7));
+        records.push(experienceRecord(driver.tid, name, area, days, primary, days * 20 + (i % 7) * 5));
+      }
+    }
+    return records;
+  }
+
+  function experienceForDisplay(core, model, drivers) {
+    var records = (model.records || []).concat(buildFleetExperienceRecords(drivers));
+    var known = {};
+    records.forEach(function (rec) { known[rec.transportId] = true; });
+    var knownSet = typeof Set === 'function' ? new Set(Object.keys(known)) : { size: 0, has: function () { return false; } };
+    return core.buildExperienceDbFromRecords(records, { knownTransportIds: knownSet });
+  }
+
+  function demoDrivers() {
+    if (root && root.DEMO_DRIVERS) return root.DEMO_DRIVERS;
+    if (typeof DEMO_DRIVERS !== 'undefined') return DEMO_DRIVERS;
+    return [];
+  }
+
   function buildDemoOptimizeModel(core) {
     core = core || Core;
     var people = [
@@ -144,7 +180,7 @@
       root.tenkoScheduleMeta = { targetDate: root.getTodayJst() };
     }
     var state = root.AssignSupport.getState();
-    state.experience = model.experience;
+    state.experience = experienceForDisplay(Core, model, demoDrivers());
     state.experienceUpdatedAt = '2026-11-18';
     state.experienceLoadError = '';
     state.manifestRoutes = model.routes;
@@ -189,6 +225,8 @@
 
   return {
     buildDemoOptimizeModel: buildDemoOptimizeModel,
+    buildFleetExperienceRecords: buildFleetExperienceRecords,
+    experienceForDisplay: experienceForDisplay,
     install: install,
     clearTransient: clearTransient
   };

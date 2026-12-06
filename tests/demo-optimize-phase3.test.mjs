@@ -43,6 +43,50 @@ var minutes = plan.swaps.map(function (swap) {
 });
 assert(minutes.join(',') === '24/24,22/22', '短縮見込みは ' + minutes.join(','));
 
+var demoData = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../demo-app/demo-data.js'), 'utf8');
+var driverBlock = demoData.slice(demoData.indexOf('var DEMO_DRIVERS'), demoData.indexOf('var DEMO_FTDS'));
+var fleetDrivers = [];
+driverBlock.split('\n').forEach(function (line) {
+  var name = line.match(/name:'([^']+)'/);
+  var tid = line.match(/tid:'(A\d+)'/);
+  var pph = line.match(/pph:([0-9.]+)/);
+  if (name && tid) fleetDrivers.push({ name: name[1], tid: tid[1], pph: pph ? Number(pph[1]) : 0 });
+});
+assert(fleetDrivers.length === 40, '既存デモドライバーは40名');
+var fleet = DemoOptimize.buildFleetExperienceRecords(fleetDrivers);
+var byTid = {};
+fleet.forEach(function (rec) {
+  if (!byTid[rec.transportId]) byTid[rec.transportId] = [];
+  byTid[rec.transportId].push(rec);
+});
+assert(Object.keys(byTid).length === 40, '経験値は既存ID全員に紐づく');
+fleetDrivers.forEach(function (driver) {
+  var rows = byTid[driver.tid] || [];
+  assert(rows.length >= 2 && rows.length <= 5, driver.tid + ' のエリア数は ' + rows.length);
+  var areas = {};
+  rows.forEach(function (rec) {
+    assert(rec.driverName === driver.name, driver.tid + ' の氏名が一致');
+    assert(rec.experienceDays >= 1 && rec.experienceDays <= 60, driver.tid + ' の経験日数');
+    assert(!areas[rec.area], driver.tid + ' のエリアが重複');
+    areas[rec.area] = true;
+  });
+});
+var shown = DemoOptimize.experienceForDisplay(Core, model, fleetDrivers);
+assert(shown.byTransportId['DEMO-EXP-01'].areas['姪浜'].experienceDays === 12, '組み替え用の経験日数を維持');
+assert(shown.byTransportId['A000000001'].areaCount >= 2, '既存ドライバーの経験が最適化DBでも参照できる');
+var merged = Core.buildAssignPlan(model.routes, model.workers, shown, {
+  cycle: 1,
+  amazonAssignments: model.assignments,
+  loadingTime: 15,
+  getPackagesPerHour: function () { return model.packagesPerHour; }
+});
+var mergedMinutes = merged.swaps.map(function (swap) {
+  return swap.driverA.improvementMinutes + '/' + swap.driverB.improvementMinutes;
+});
+assert(mergedMinutes.join(',') === '24/24,22/22', '全ドライバーの経験を足しても短縮見込みは ' + mergedMinutes.join(','));
+assert(model.drivers['青葉 蓮'].packagesPerHour === 22, '組み替えデモの速度を維持');
+assert(fleetDrivers[0].pph === 28.5, '既存ドライバーの配送速度データは変更しない');
+
 var demoHtml = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../demo-app/index.html'), 'utf8');
 var areaAt = demoHtml.indexOf('/area-experience-core.js');
 var assignAt = demoHtml.indexOf('/assign-support.js');
