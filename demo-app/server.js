@@ -1,3 +1,4 @@
+var crypto = require('crypto');
 var express = require('express');
 var path = require('path');
 var fs = require('fs');
@@ -36,6 +37,49 @@ var sharedFiles = [
   'ofk3-splash.mp4'
 ];
 
+function basicAuthConfigured() {
+  var user = process.env.DEMO_BASIC_AUTH_USER;
+  var pass = process.env.DEMO_BASIC_AUTH_PASSWORD;
+  if (typeof user !== 'string' || typeof pass !== 'string') return null;
+  if (user.length === 0 || pass.length === 0) return null;
+  return { user: user, pass: pass };
+}
+
+function sameSecret(actual, expected) {
+  var left = crypto.createHash('sha256').update(String(actual), 'utf8').digest();
+  var right = crypto.createHash('sha256').update(String(expected), 'utf8').digest();
+  return crypto.timingSafeEqual(left, right);
+}
+
+// 静的配信より前。未設定のときは公開せず、認証後も許可リスト外は後段が拒否する。
+function requireDemoBasicAuth(req, res, next) {
+  var creds = basicAuthConfigured();
+  res.setHeader('Cache-Control', 'no-store');
+  if (!creds) {
+    res.status(503).type('txt').send('Demo authentication is not configured');
+    return;
+  }
+  var header = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  var matched = /^Basic ([A-Za-z0-9+/=]+)$/.exec(header);
+  var user = '';
+  var pass = '';
+  if (matched) {
+    var decoded = Buffer.from(matched[1], 'base64').toString('utf8');
+    var splitAt = decoded.indexOf(':');
+    if (splitAt >= 0) {
+      user = decoded.slice(0, splitAt);
+      pass = decoded.slice(splitAt + 1);
+    }
+  }
+  if (!matched || !sameSecret(user, creds.user) || !sameSecret(pass, creds.pass)) {
+    res.setHeader('WWW-Authenticate', 'Basic realm="OFK3 demo", charset="UTF-8"');
+    res.status(401).type('txt').send('Authentication required');
+    return;
+  }
+  next();
+}
+
+app.use(requireDemoBasicAuth);
 app.use(Policy.createStaticPublicPolicy({ root: __dirname, files: demoFiles }));
 app.use(Policy.createStaticPublicPolicy({ root: rootDir, files: sharedFiles }));
 

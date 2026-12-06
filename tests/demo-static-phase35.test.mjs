@@ -1,8 +1,12 @@
 import { createRequire } from 'module';
 import http from 'http';
 
+process.env.DEMO_BASIC_AUTH_USER = 'demo-test-user';
+process.env.DEMO_BASIC_AUTH_PASSWORD = 'demo-test-pass-not-real';
+
 const require = createRequire(import.meta.url);
 const app = require('../demo-app/server.js');
+const AUTH = 'Basic ' + Buffer.from('demo-test-user:demo-test-pass-not-real').toString('base64');
 
 function assert(condition, message) {
   if (!condition) throw new Error('FAIL: ' + message);
@@ -16,7 +20,13 @@ function listen(serverApp) {
 
 function request(port, method, rawPath) {
   return new Promise(function (resolve, reject) {
-    var req = http.request({ host: '127.0.0.1', port: port, method: method, path: rawPath }, function (res) {
+    var req = http.request({
+      host: '127.0.0.1',
+      port: port,
+      method: method,
+      path: rawPath,
+      headers: { Authorization: AUTH },
+    }, function (res) {
       var chunks = [];
       res.on('data', function (chunk) { chunks.push(chunk); });
       res.on('end', function () {
