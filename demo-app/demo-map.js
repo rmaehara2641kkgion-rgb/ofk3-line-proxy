@@ -134,6 +134,18 @@
   var programmaticClick = false;
   var mapHooksReady = false;
 
+  var CLOCK_BADGE = '<span style="position:absolute;top:-18px;right:-18px;font-size:12px;line-height:1;background:#fff;border-radius:50%;padding:1px;pointer-events:none;">⏰</span>';
+
+  function applyDemoClockBadge(html) {
+    if (!html || html.indexOf('3px solid #b91c1c') < 0) return html;
+    var next = html
+      .replace('border:3px solid #b91c1c', 'border:2px solid #fff')
+      .replace('box-shadow:0 0 0 2px #fecaca, 0 1px 3px rgba(0,0,0,.35)', 'box-shadow:0 1px 3px rgba(0,0,0,.35)');
+    if (next.indexOf('position:relative') < 0) next = next.replace('style="', 'style="position:relative;');
+    if (next.indexOf('⏰') < 0) next = next.replace('</div>', CLOCK_BADGE + '</div>');
+    return next;
+  }
+
   function markerHtml(options) {
     return (options && options.icon && options.icon.options && options.icon.options.html) || '';
   }
@@ -156,6 +168,9 @@
     mapHooksReady = true;
     var origMarker = root.L.marker;
     root.L.marker = function (latlng, options) {
+      if (options && options.icon && options.icon.options) {
+        options.icon.options.html = applyDemoClockBadge(options.icon.options.html || '');
+      }
       var marker = origMarker(latlng, options);
       marker.__demoFaded = /opacity:\s*0\.(28|35)/.test(markerHtml(options));
       var origOnAdd = marker.onAdd;
@@ -331,6 +346,7 @@
 
   return {
     buildDemoMapModel: buildDemoMapModel,
+    applyDemoClockBadge: applyDemoClockBadge,
     open: open,
     openTimeWindow: openTimeWindow,
     installed: function () { return installed; }

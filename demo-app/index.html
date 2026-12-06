@@ -2259,7 +2259,7 @@
             ondrop="event.preventDefault(); this.classList.remove('border-blue-500','bg-blue-50'); handleActualFileDrop(event)">
             <div class="text-3xl mb-2">📊</div>
             <p class="text-sm font-medium text-ink-lighter">Actual Report(xlsx)</p>
-            <p class="text-xs text-gray-400 mt-1">GDS・Flex・シティーアクト自動取込</p>
+            <p class="text-xs text-gray-400 mt-1">配送チャネルA・B・C自動取込</p>
             <input type="file" id="actual-file-input" accept=".xlsx,.xls" onchange="handleActualFileSelect(event)" class="hidden">
           </div>
         </div>
@@ -2351,9 +2351,9 @@
                     <th class="px-3 py-2 text-right text-xs font-medium text-ink-lighter">件数</th>
                     <th class="px-3 py-2 text-right text-xs font-medium text-ink-lighter">コース数</th>
                     <th class="px-3 py-2 text-left text-xs font-medium text-ink-lighter">コース内訳</th>
-                    <th class="px-3 py-2 text-center text-xs font-medium bg-yellow-100 border-l-2 border-yellow-400"><img src="../logo-gds.png" alt="GDS" class="inline-block h-7"></th>
-                    <th class="px-3 py-2 text-center text-xs font-medium bg-orange-100 border-l-2 border-orange-400"><img src="../logo-flex.png" alt="Flex" class="inline-block h-5"></th>
-                    <th class="px-3 py-2 text-center text-xs font-medium bg-blue-100 border-l-2 border-blue-400"><img src="../logo-cityact.png" alt="シティーアクト" class="inline-block h-5"></th>
+                    <th class="px-3 py-2 text-center text-xs font-medium bg-yellow-100 border-l-2 border-yellow-400">配送チャネルA</th>
+                    <th class="px-3 py-2 text-center text-xs font-medium bg-orange-100 border-l-2 border-orange-400">配送チャネルB</th>
+                    <th class="px-3 py-2 text-center text-xs font-medium bg-blue-100 border-l-2 border-blue-400">配送チャネルC</th>
                     <th class="px-3 py-2 text-right text-xs font-medium text-ink-lighter border-l-2 border-gray-300">全体台数</th>
                   </tr>
                 </thead>
@@ -2977,7 +2977,7 @@
   <script src="/demo-rolling.js?v=20261206-phase35"></script>
   <script src="/cortex-route-sequence.js?v=20260921-7"></script>
   <script src="/ofk3-delivery-map.js?v=20260921-7"></script>
-  <script src="/demo-map.js?v=20261206-phase38"></script>
+  <script src="/demo-map.js?v=20261206-phase39b"></script>
   <script src="/area-experience-core.js?v=20261206-phase35"></script>
   <script src="/assign-support-core.js?v=20260826-5"></script>
   <script src="/assign-support.js?v=20260826-5"></script>
@@ -3469,7 +3469,7 @@ var driverDB = {};
       CameraManager.stop();
     });
 
-    var DEPARTMENTS = ['GDSダイレクト', 'GDS管理', 'GDSパート', 'JHS', 'AE物流', 'ファンタジスタ', 'LINGｓ', 'OFK6'];
+    var DEPARTMENTS = ['配送パートナーA', '配送パートナーB', '配送パートナーC', '配送パートナーD', '配送パートナーE', '配送パートナーF', '配送パートナーG', '配送パートナーH'];
 
     // LINE profile cache
     let lineProfileCache = JSON.parse(localStorage.getItem('lineProfileCache') || '{}');
@@ -12757,16 +12757,15 @@ var driverDB = {};
       'b2':    { hours: 5,   revenue: 7900,  costDirect: 6080,  costOther: 7020 }
     };
 
-    // 所属カテゴリ判定
-    // GDSダイレクト → 'direct'（経費あり安い方）
-    // GDS管理/GDSパート → 'staff'（経費ゼロ）
-    // それ以外 → 'other'（経費あり高い方）
+    // 所属カテゴリ判定（架空の協力会社名。人数と集計区分は元の並びを維持）
+    // 配送パートナーA → 'direct'
+    // 配送パートナーB/C → 'staff'
+    // それ以外 → 'other'
     function getExecDeptCategory(deptName) {
       if (!deptName) return 'other';
       var d = deptName.trim();
-      if (d === 'GDS管理' || d === 'GDSパート') return 'staff';
-      // GDS/GDSダイレクト/GDS系は全てダイレクト扱い
-      if (d.indexOf('GDS') >= 0 || d === 'GDS') return 'direct';
+      if (d === '配送パートナーB' || d === '配送パートナーC') return 'staff';
+      if (d === '配送パートナーA') return 'direct';
       return 'other';
     }
 
@@ -13178,8 +13177,8 @@ var driverDB = {};
 
       thead.innerHTML = '<tr class="border-b-2 border-gray-300 bg-surface">' +
         '<th class="px-3 py-2 text-left text-xs">コース種別</th>' +
-        '<th class="px-3 py-2 text-right text-xs">GDSダイレクト</th>' +
-        '<th class="px-3 py-2 text-right text-xs">GDS管理/パート</th>' +
+        '<th class="px-3 py-2 text-right text-xs">配送パートナーA</th>' +
+        '<th class="px-3 py-2 text-right text-xs">配送パートナーB/C</th>' +
         '<th class="px-3 py-2 text-right text-xs">自社以外</th>' +
         '<th class="px-3 py-2 text-right text-xs">合計</th>' +
         '<th class="px-3 py-2 text-right text-xs">売上小計</th>' +
@@ -15157,7 +15156,7 @@ var driverDB = {};
                   flex_c1: Number(row.AE) || 0,
                   flex_c2: Number(row.AG) || 0,
                   flex_c3: Number(row.AI) || 0,
-                  // シティーアクト
+                  // 配送チャネルC
                   city_c1_kvan: Number(row.AN) || 0,
                   city_c1_biker: Number(row.AO) || 0,
                   city_c1_1tvan: Number(row.AP) || 0,
@@ -15205,9 +15204,9 @@ var driverDB = {};
       html += '<div class="card overflow-hidden"><div class="overflow-x-auto"><table class="w-full text-xs"><thead>' +
         '<tr class="border-b-2 border-gray-300 bg-surface">' +
         '<th class="px-2 py-1.5 text-left" rowspan="2">日付</th>' +
-        '<th class="px-2 py-1.5 text-center bg-yellow-100 font-bold border-l-2 border-yellow-400" colspan="4"><img src="../logo-gds.png" alt="GDS" class="inline-block h-7"></th>' +
-        '<th class="px-2 py-1.5 text-center bg-orange-100 font-bold border-l-2 border-orange-400" colspan="2"><img src="../logo-flex.png" alt="Flex" class="inline-block h-5"></th>' +
-        '<th class="px-2 py-1.5 text-center bg-blue-100 font-bold border-l-2 border-blue-400" colspan="2"><img src="../logo-cityact.png" alt="シティーアクト" class="inline-block h-5"></th>' +
+        '<th class="px-2 py-1.5 text-center bg-yellow-100 font-bold border-l-2 border-yellow-400" colspan="4">配送チャネルA</th>' +
+        '<th class="px-2 py-1.5 text-center bg-orange-100 font-bold border-l-2 border-orange-400" colspan="2">配送チャネルB</th>' +
+        '<th class="px-2 py-1.5 text-center bg-blue-100 font-bold border-l-2 border-blue-400" colspan="2">配送チャネルC</th>' +
         '<th class="px-2 py-1.5 text-right border-l-2 border-gray-300" rowspan="2">全体</th>' +
         '</tr>' +
         '<tr class="border-b-2 border-gray-300 bg-surface text-ink-lighter">' +
@@ -17603,7 +17602,7 @@ var driverDB = {};
       var tbody = document.getElementById('tq-company-tbody');
       var html = '';
       var deptOrder = DEPARTMENTS.concat(['\u672A\u6240\u5C5E']);
-      // GDS合計
+      // 配送パートナーA-C合計
       var gdsTotal = { count: 0, avgPph: 0, avgMis: 0, avgDel: 0, ftds: 0, dnr: 0, ccRequired: 0, ccActual: 0, score: 0, totalPkgs: 0, wPph: 0, wMis: 0, wDel: 0 };
       for (var gi = 0; gi < deptOrder.length; gi++) {
         var dept = deptOrder[gi];
@@ -17623,8 +17622,8 @@ var driverDB = {};
         html += '<td class="p-2 text-right font-bold" style="color:' + ccCallRateColor(c.ccRequired, c.ccActual) + ';">' + (c.ccCallRate != null ? c.ccCallRate + '%' : '-') + '</td>';
         html += '<td class="p-2 text-right font-bold" style="' + scoreColor + '">' + c.score + '</td>';
         html += '</tr>';
-        // GDS accumulate
-        if (dept.indexOf('GDS') === 0) {
+        // 配送パートナーA-Cを合算
+        if (dept === '配送パートナーA' || dept === '配送パートナーB' || dept === '配送パートナーC') {
           gdsTotal.count += c.count;
           gdsTotal.totalPkgs += c.totalPkgs;
           gdsTotal.wPph += c.weightedPph;
@@ -17636,7 +17635,7 @@ var driverDB = {};
           gdsTotal.ccActual += c.ccActual;
         }
       }
-      // GDS合計行
+      // 配送パートナーA-C合計行
       if (gdsTotal.count > 0) {
         var gdsAvgPph = gdsTotal.totalPkgs > 0 ? gdsTotal.wPph / gdsTotal.totalPkgs : 0;
         var gdsAvgMis = gdsTotal.totalPkgs > 0 ? gdsTotal.wMis / gdsTotal.totalPkgs : 0;
@@ -17648,7 +17647,7 @@ var driverDB = {};
         gdsScore = Math.max(0, Math.min(100, Math.round(gdsScore)));
         var gdsScoreColor = gdsScore >= 90 ? 'color:#16a34a;' : (gdsScore >= 75 ? 'color:#d97706;' : 'color:#dc2626;');
         html += '<tr style="background:#e5e7eb;font-weight:bold;">';
-        html += '<td class="p-2">GDS\u5408\u8A08</td>';
+        html += '<td class="p-2">配送パートナーA-C合計</td>';
         html += '<td class="p-2 text-right">' + gdsTotal.count + '</td>';
         html += '<td class="p-2 text-right">' + (gdsAvgPph > 0 ? gdsAvgPph.toFixed(1) : '-') + '</td>';
         html += '<td class="p-2 text-right">' + (gdsAvgMis > 0 ? gdsAvgMis.toFixed(2) + '%' : '-') + '</td>';
