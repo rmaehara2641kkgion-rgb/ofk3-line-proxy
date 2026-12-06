@@ -67,8 +67,14 @@ assert(ito && DutyRisk.statusOf(ito).label === '余裕あり', '伊藤 凪の一
 assertClose(ito.forecast, 5, '一覧の伊藤 凪は5時間');
 assert(view.future.length === 0, '当日窓以外の未来超過は作らない');
 
-var html = DutyRisk.renderHtml(view, '');
-assert(html.indexOf('佐藤 葵') >= 0 && html.indexOf('高橋 湊') >= 0, '既存レンダラに架空名が出る');
+var feed = RollingDemo.buildDutyRiskFeed(result.model);
+assert(feed.ok === true && feed.snapshot && feed.historyRun, '架空の duty-risk-feed を返す');
+assert(feed.historyRun.predictedAt === feed.snapshot.checkedAt, 'フィードの履歴はスナップショットと同時刻');
+var fedView = DutyRisk.buildView(feed.snapshot, { runs: [feed.historyRun] });
+assert(fedView.ok === true && fedView.referenceDate === referenceDate, 'フィード応答から既存の一覧を作れる');
+
+var html = DutyRisk.printHtml(fedView, '');
+assert(html.indexOf('佐藤 葵') >= 0 && html.indexOf('高橋 湊') >= 0, '既存の printHtml に架空名が出る');
 assert(html.indexOf('本日監視') >= 0 && html.indexOf('超過見込み') >= 0, '既存の警告文言が出る');
 
 console.log('demo-rolling phase1: ok');

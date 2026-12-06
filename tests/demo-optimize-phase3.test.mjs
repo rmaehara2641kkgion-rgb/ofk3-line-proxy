@@ -1,4 +1,7 @@
 import { createRequire } from 'module';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import path from 'path';
 
 const require = createRequire(import.meta.url);
 const Core = require('../assign-support-core.js');
@@ -39,5 +42,10 @@ var minutes = plan.swaps.map(function (swap) {
   return swap.driverA.improvementMinutes + '/' + swap.driverB.improvementMinutes;
 });
 assert(minutes.join(',') === '24/24,22/22', '短縮見込みは ' + minutes.join(','));
+
+var demoHtml = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../demo-app/index.html'), 'utf8');
+var areaAt = demoHtml.indexOf('/area-experience-core.js');
+var assignAt = demoHtml.indexOf('/assign-support.js');
+assert(areaAt >= 0 && assignAt > areaAt, '経験一覧の前に area-experience-core.js を読む');
 
 console.log('demo-optimize phase3: ok');

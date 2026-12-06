@@ -238,21 +238,47 @@
     showRiskList(model);
   }
 
+  function buildDutyRiskFeed(model) {
+    var run = model && model.history && model.history.runs && model.history.runs[0];
+    return {
+      ok: true,
+      snapshot: model ? model.snapshot : null,
+      historyRun: run || null,
+    };
+  }
+
+  function jsonResponse(body) {
+    return Promise.resolve(new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+  }
+
   function showRiskList(model) {
     var previous = root.fetch;
-    root.fetch = function (url) {
-      var urlStr = typeof url === 'string' ? url : (url && url.url ? url.url : '');
-      if (urlStr.indexOf('/local/inoichi-rolling-snapshot.json') >= 0) {
-        return Promise.resolve(new Response(JSON.stringify(model.snapshot), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-      }
-      if (urlStr.indexOf('/local/rolling60h-history.json') >= 0) {
-        return Promise.resolve(new Response(JSON.stringify(model.history), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-      }
-      return previous.apply(root, arguments);
-    };
+    if (previous && previous._demoDutyRisk) {
+      previous._demoModel = model;
+    } else {
+      var wrapped = function (url) {
+        var urlStr = typeof url === 'string' ? url : (url && url.url ? url.url : '');
+        var current = wrapped._demoModel;
+        if (current && urlStr.indexOf('/duty-risk-feed') >= 0) {
+          return jsonResponse(buildDutyRiskFeed(current));
+        }
+        if (current && urlStr.indexOf('/local/inoichi-rolling-snapshot.json') >= 0) {
+          return jsonResponse(current.snapshot);
+        }
+        if (current && urlStr.indexOf('/local/rolling60h-history.json') >= 0) {
+          return jsonResponse(current.history);
+        }
+        return previous.apply(root, arguments);
+      };
+      wrapped._demoDutyRisk = true;
+      wrapped._demoModel = model;
+      root.fetch = wrapped;
+    }
     var riskRoot = document.getElementById('duty-risk-root');
     root.DutyRiskDashboard.mount(riskRoot);
-    root.fetch = previous;
   }
 
   function onTabShown() {
@@ -265,6 +291,7 @@
     WARNING_HOURS: WARNING_HOURS,
     todayYmd: todayYmd,
     buildDemoRollingModel: buildDemoRollingModel,
+    buildDutyRiskFeed: buildDutyRiskFeed,
     evaluate: evaluate,
     onTabShown: onTabShown,
     startDemo: startDemo,
