@@ -775,24 +775,103 @@
         </div>
       </div>
 
-      <!-- Optimization Tab -->
+      <!-- Optimization / Assign Support Tab -->
       <div id="panel-optimization" class="hidden">
-        <div class="flex items-center justify-between mb-4">
-          <div>
-            <h2 class="text-sm font-medium">コース割最適化提案</h2>
-            <p class="text-xs text-ink-lighter mt-1">ドライバー能力に基づいて、現在のAmazonアサインからの改善案を提示します</p>
+        <div class="mb-6 pb-4 border-b border-amber-200">
+          <h2 class="text-lg font-bold text-slate-800">アサイン・最適化</h2>
+          <p class="text-xs text-ink-lighter mt-1">エリア経験データに基づき、未経験エリアへの誤アサインを防ぐ判断支援（自動配車確定はしません）</p>
+        </div>
+
+        <section class="card p-4 mb-4 border-l-4 border-emerald-400">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="text-sm font-bold">エリア経験DB</h3>
+              <p class="text-xs text-ink-lighter mt-0.5">デモは架空の累計経験だけを表示します</p>
+            </div>
+            <button type="button" id="as-exp-update-btn" class="btn-primary text-xs px-4 py-1.5 rounded">経験データ登録</button>
           </div>
-          <button class="btn-primary text-xs px-4 py-1.5 rounded" onclick="runOptimization()" id="optimize-btn">最適化を実行</button>
-        </div>
+          <div id="as-exp-dashboard-status"></div>
+          <div id="as-exp-warnings"></div>
+        </section>
 
-        <div id="optimization-results" class="hidden fade-in">
-          <!-- Will be populated dynamically -->
-        </div>
+        <section id="as-exp-upload-section" class="card p-4 mb-4 hidden">
+          <h3 id="as-exp-upload-title" class="text-sm font-bold mb-2">エリア経験データを登録</h3>
+          <p class="text-xs text-ink-lighter mb-3">CSV / XLSX（TransportID 必須）。確定前に件数プレビューを表示します。</p>
+          <div id="as-exp-dropzone" class="text-center py-6 border-2 border-dashed border-amber-300 rounded-lg cursor-pointer hover:border-amber-500 hover:bg-amber-50/50 transition-colors">
+            <p class="text-sm font-medium">📂 エリア経験ファイルをドロップ / クリック</p>
+            <p class="text-xs text-gray-400 mt-1">CSV, XLSX</p>
+            <input type="file" id="as-exp-input" accept=".csv,.xlsx,.xls" class="hidden">
+          </div>
+          <div id="as-exp-preview"></div>
+        </section>
 
-        <div id="optimization-empty" class="text-center py-16">
-          <img src="../OFK3%20%E3%83%A1%E3%82%BF%E3%83%AA%E3%83%83%E3%82%AF.png" alt="GION OFK3" class="max-w-xs mx-auto mb-4 opacity-40 rounded-xl" style="max-height:240px; object-fit:contain;">
-          <p class="text-sm text-ink-lighter">アサインデータとドライバー実績データの両方をアップロードした後、最適化を実行できます</p>
-        </div>
+        <section class="card p-4 mb-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold">ドライバー経験一覧</h3>
+            <input type="search" id="as-exp-search" placeholder="ドライバー名 / TransportID / エリア名" class="text-sm border rounded px-3 py-1.5 w-64 max-w-full">
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="border-b border-border bg-surface">
+                  <th class="px-3 py-2 text-left text-xs font-medium text-ink-lighter">ドライバー</th>
+                  <th class="px-3 py-2 text-left text-xs font-medium text-ink-lighter">TransportID</th>
+                  <th class="px-3 py-2 text-right text-xs font-medium text-ink-lighter">能力</th>
+                  <th class="px-3 py-2 text-left text-xs font-medium text-ink-lighter">経験エリア</th>
+                  <th class="px-3 py-2 text-right text-xs font-medium text-ink-lighter">最終走行</th>
+                </tr>
+              </thead>
+              <tbody id="as-exp-table-body">
+                <tr><td colspan="5" class="px-4 py-8 text-center text-sm text-ink-lighter">読込中…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="as-exp-detail" class="hidden"></div>
+        </section>
+
+        <section class="card p-4 mb-4">
+          <h3 class="text-sm font-bold mb-2">今日のマニフェスト</h3>
+          <div id="as-manifest-dropzone" class="text-center py-5 border-2 border-dashed border-slate-300 rounded-lg cursor-pointer hover:border-amber-400 hover:bg-amber-50/30">
+            <p class="text-xs">📦 マニフェストをドロップ / クリック</p>
+            <input type="file" id="as-manifest-input" accept=".xlsx,.xls,.zip" multiple class="hidden">
+          </div>
+          <div id="as-manifest-summary" class="mt-2"></div>
+        </section>
+
+        <section class="card p-4 mb-4">
+          <h3 class="text-sm font-bold mb-2">当日稼働者</h3>
+          <p class="text-xs text-ink-lighter mb-2">Amazonスケジュール（点呼管理タブで読込済みのデータを使用。別シフトファイルは不要）</p>
+          <div id="as-shift-summary" class="mt-1"></div>
+        </section>
+
+        <section class="card p-4 mb-4">
+          <h3 class="text-sm font-bold mb-2" id="as-assign-section-title">アサイン提案</h3>
+          <p class="text-xs text-ink-lighter mb-2" id="as-assign-section-desc">ManifestのCycleに応じて処理モードが切り替わります</p>
+          <div class="flex flex-wrap items-center gap-3 mb-3">
+            <label class="text-xs font-medium">レスキュー要員
+              <input type="number" id="as-rescue-count" min="0" max="20" value="0" class="ml-2 w-16 text-sm border rounded px-2 py-1"> 名
+            </label>
+            <span class="text-xs text-ink-lighter">（Phase 1: 人数記録のみ）</span>
+            <button type="button" id="as-generate-suggestions-btn" class="btn-primary text-xs px-4 py-1.5 rounded">⚡ オートアサイン提案を生成</button>
+          </div>
+          <p class="text-xs text-amber-600 font-bold mb-2">クリックで経験に基づく担当コースの組み替え提案</p>
+          <div id="as-suggest-results"></div>
+        </section>
+
+        <section class="card p-4 mb-4 border-t-4 border-slate-300">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-sm font-medium">コース割最適化提案（既存）</h3>
+              <p class="text-xs text-ink-lighter mt-1">ドライバー能力に基づいて、現在のAmazonアサインからの改善案を提示します</p>
+            </div>
+            <button class="btn-primary text-xs px-4 py-1.5 rounded" onclick="runOptimization()" id="optimize-btn">最適化を実行</button>
+          </div>
+          <div id="optimization-results" class="hidden fade-in"></div>
+          <div id="optimization-empty" class="text-center py-16">
+            <img src="../OFK3%20%E3%83%A1%E3%82%BF%E3%83%AA%E3%83%83%E3%82%AF.png" alt="GION OFK3" class="max-w-xs mx-auto mb-4 opacity-40 rounded-xl" style="max-height:240px; object-fit:contain;">
+            <p class="text-sm text-ink-lighter">アサインデータとドライバー実績データの両方をアップロードした後、最適化を実行できます</p>
+          </div>
+        </section>
       </div>
 
       <!-- Tenko (Roll Call) Management Tab -->
@@ -2899,6 +2978,9 @@
   <script src="/cortex-route-sequence.js?v=20260921-7"></script>
   <script src="/ofk3-delivery-map.js?v=20260921-7"></script>
   <script src="/demo-map.js?v=20261206-phase2b"></script>
+  <script src="/assign-support-core.js?v=20260826-5"></script>
+  <script src="/assign-support.js?v=20260826-5"></script>
+  <script src="/demo-optimize.js?v=20261206-phase3c"></script>
   <div id="ofk3-delivery-map-overlay" style="display:none;position:fixed;right:14px;bottom:14px;z-index:99998;width:min(920px,calc(100vw - 20px));max-height:80vh;overflow:auto;background:#fff;color:#111;border:1px solid #d1d5db;border-radius:12px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.22);">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
       <b>配送MAP</b>
@@ -3491,6 +3573,8 @@ var driverDB = {};
       if (tab === 'billing') renderBillingTable();
       if (tab === 'map-master') wh60LoadAddrStats();
       if (tab === 'wh60' && window.RollingDemo) RollingDemo.onTabShown();
+      if (tab !== 'optimization' && window.OFK3DemoOptimize) OFK3DemoOptimize.clearTransient();
+      if (tab === 'optimization' && window.OFK3DemoOptimize) OFK3DemoOptimize.install();
       if (tab === 'team-quality') renderTeamQualityDashboard();
     }
 
