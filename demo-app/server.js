@@ -71,7 +71,9 @@ function requireDemoBasicAuth(req, res, next) {
       pass = decoded.slice(splitAt + 1);
     }
   }
-  if (!matched || !sameSecret(user, creds.user) || !sameSecret(pass, creds.pass)) {
+  var userOk = sameSecret(user, creds.user);
+  var passOk = sameSecret(pass, creds.pass);
+  if (!matched || !userOk || !passOk) {
     res.setHeader('WWW-Authenticate', 'Basic realm="OFK3 demo", charset="UTF-8"');
     res.status(401).type('txt').send('Authentication required');
     return;
@@ -95,7 +97,7 @@ function sendDemoIndex(req, res) {
     if (bodyCloseIndex >= 0) {
       html = html.slice(0, bodyCloseIndex) + fixTag + '\n' + html.slice(bodyCloseIndex);
     }
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-store');
     res.type('html').send(html);
   });
 }

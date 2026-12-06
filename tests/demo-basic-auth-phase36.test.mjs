@@ -41,6 +41,7 @@ function request(port, method, rawPath, headers) {
           status: res.statusCode,
           body: Buffer.concat(chunks).toString('utf8'),
           www: res.headers['www-authenticate'] || '',
+          cache: res.headers['cache-control'] || '',
         });
       });
     });
@@ -82,6 +83,7 @@ try {
 
   var page = await request(port, 'GET', '/', basic(USER, PASS));
   assert(page.status === 200 && page.body.indexOf('デモ版') >= 0, '正しい認証でデモ画面');
+  assert(page.cache === 'no-store', 'デモ画面は no-store');
   assert(page.body.indexOf(PASS) < 0 && page.body.indexOf(USER) < 0, '画面に認証情報を埋め込まない');
 
   var hidden = await request(port, 'GET', '/gas/addr-master.gs', basic(USER, PASS));
