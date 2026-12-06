@@ -149,6 +149,29 @@
   }
 
   var bound = false;
+  var assignLabelInstalled = false;
+  var ASSIGN_LABEL_BOXES = { 'as-suggest-results': true, 'as-manifest-summary': true };
+
+  function relabelDemoAssignText(value) {
+    if (typeof value !== 'string' || value.indexOf('GDSアサイン') < 0) return value;
+    return value.split('GDSアサイン').join('標準アサイン');
+  }
+
+  function installAssignDisplayLabel() {
+    if (assignLabelInstalled || typeof Element === 'undefined') return;
+    var desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    if (!desc || typeof desc.set !== 'function') return;
+    Object.defineProperty(Element.prototype, 'innerHTML', {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get: desc.get,
+      set: function (value) {
+        if (this && ASSIGN_LABEL_BOXES[this.id]) value = relabelDemoAssignText(value);
+        desc.set.call(this, value);
+      }
+    });
+    assignLabelInstalled = true;
+  }
 
   function removeDemoAssignments() {
     if (typeof assignmentData === 'undefined') return;
@@ -219,6 +242,7 @@
   }
 
   if (typeof document !== 'undefined') {
+    installAssignDisplayLabel();
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindOptimizeClick);
     else bindOptimizeClick();
   }
@@ -227,6 +251,7 @@
     buildDemoOptimizeModel: buildDemoOptimizeModel,
     buildFleetExperienceRecords: buildFleetExperienceRecords,
     experienceForDisplay: experienceForDisplay,
+    relabelDemoAssignText: relabelDemoAssignText,
     install: install,
     clearTransient: clearTransient
   };

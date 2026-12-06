@@ -92,4 +92,27 @@ var areaAt = demoHtml.indexOf('/area-experience-core.js');
 var assignAt = demoHtml.indexOf('/assign-support.js');
 assert(areaAt >= 0 && assignAt > areaAt, '経験一覧の前に area-experience-core.js を読む');
 
+assert(DemoOptimize.relabelDemoAssignText('GDSアサイン：4') === '標準アサイン：4', '表示名を標準アサインにする');
+assert(DemoOptimize.relabelDemoAssignText('コース交換最適化（GDSアサイン対象）') === 'コース交換最適化（標準アサイン対象）', '対象の表示名も替える');
+assert(DemoOptimize.relabelDemoAssignText('gdsAssignmentCount') === 'gdsAssignmentCount', '内部識別子は維持');
+assert(DemoOptimize.relabelDemoAssignText('GDS対象外') === 'GDS対象外', '別ラベルは対象外');
+var assignSource = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../assign-support.js'), 'utf8');
+assert(assignSource.indexOf('GDSアサイン') >= 0, '本番の表示文字列は変更しない');
+
+var partnerNames = ['GDSダイレクト', 'GDS管理', 'GDSパート', 'ファンタジスタ', 'LINGｓ', 'AE物流', 'OFK6', 'シティーアクト', 'AGENTLINE', 'JHS'];
+var delivered = [
+  '../demo-app/index.html',
+  '../demo-app/demo-data.js',
+  '../demo-app/demo-fixes.js',
+  '../demo-app/demo-map.js',
+  '../demo-app/demo-optimize.js',
+  '../demo-app/demo-rolling.js'
+];
+delivered.forEach(function (rel) {
+  var text = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), rel), 'utf8');
+  partnerNames.forEach(function (name) {
+    assert(text.indexOf(name) < 0, rel + ' に ' + name + ' が残っている');
+  });
+});
+
 console.log('demo-optimize phase3: ok');
