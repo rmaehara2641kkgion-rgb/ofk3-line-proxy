@@ -20,7 +20,7 @@
 `index.html`（`/` と `/index.html`）はサーバーの注入ルート（`app.get(['/', '/index.html'])`）が配信するため許可リストに含めない。
 管理者ログイン（`/admin/login`, `/admin/login.js`）は `admin-session.js` の専用ルートが配信する。
 
-## 公開許可ファイル一覧（63件）
+## 公開許可ファイル一覧（65件）
 | ファイル |
 |---|
 | `area-experience-core.js` |
@@ -31,6 +31,8 @@
 | `cortex-13-priority-core.js` |
 | `cortex-13-priority.js` |
 | `cortex-route-sequence.js` |
+| `course-optimizer-core.js` |
+| `course-optimizer-ui.js` |
 | `dnr-core.js` |
 | `driver-ability-import-core.js` |
 | `driver-cumulative-core.js` |
