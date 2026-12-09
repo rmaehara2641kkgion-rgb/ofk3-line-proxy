@@ -30,6 +30,8 @@ var PUBLIC_FILES = Object.freeze([
   'cortex-13-priority-core.js',
   'cortex-13-priority.js',
   'cortex-route-sequence.js',
+  'course-optimizer-core.js',
+  'course-optimizer-ui.js',
   'dnr-core.js',
   'driver-ability-import-core.js',
   'driver-cumulative-core.js',
