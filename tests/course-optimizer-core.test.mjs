@@ -23,6 +23,22 @@ function eq(a, b, msg) {
   passed++;
 }
 
+// 既存テストは終了時刻延長の上限とは無関係の検証が中心のため、既定で上限を外して実行する（上限の検証は専用テストが明示的に値を渡す。既定値30は DEFAULT_CONFIG のテストで確認）
+['buildCapabilityPlan', 'buildAreaExperiencePlan'].forEach((fn) => {
+  const orig = Core[fn];
+  Core[fn] = function (input, opt) {
+    const o = Object.assign({}, opt || {});
+    o.config = Object.assign({ MAX_END_EXTENSION_MINUTES: 9999 }, o.config || {});
+    return orig.call(Core, input, o);
+  };
+});
+const origCmp = Core.buildComparison;
+Core.buildComparison = function (input, cap, area, opt) {
+  const o = Object.assign({}, opt || {});
+  o.config = Object.assign({ MAX_END_EXTENSION_MINUTES: 9999 }, o.config || {});
+  return origCmp.call(Core, input, cap, area, o);
+};
+
 // 入替（swap）の検証ではフォロー提案を切る。フォローは専用テストで検証する
 function capPlan(input, opt) {
   const o = opt || {};
@@ -139,7 +155,7 @@ function twoRoutes() {
 // ===== 3b. フォロー提案（既存機能）: 同じモデルで評価・能力不明は対象外 =====
 (function follow() {
   // 延長上限は別テストで検証。ここでは上限を外して既存挙動を確認する
-  const res = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 999 } });
+  const res = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: 999 } });
   const f = res.candidates.find((c) => c.type === 'follow');
   ok(!!f, 'フォロー候補が出る');
   eq(f.sides[0].role, 'heavy', '重い側');
@@ -148,7 +164,7 @@ function twoRoutes() {
   eq(f.totalImprovementMinutes, f.totalDeliveryBeforeMinutes - f.totalDeliveryAfterMinutes, '合計配送時間の短縮は 前-後 と一致（表示の整合）');
   ok(f.sides[1].endDeltaMinutes < 0, 'フォローを受ける側の終了は遅くなる（双方の影響を表示）');
   eq(res.plan.actions.filter((a) => a.driverKeys.indexOf('id:1') >= 0).length, 1, '同一ドライバーはプランに1回だけ');
-  const far = Core.buildCapabilityPlan({ routes: twoRoutes() }, { distanceKm: () => 25, config: { FOLLOW_MAX_EXTENSION_MINUTES: 999 } });
+  const far = Core.buildCapabilityPlan({ routes: twoRoutes() }, { distanceKm: () => 25, config: { MAX_END_EXTENSION_MINUTES: 999 } });
   ok(!far.candidates.some((c) => c.type === 'follow'), '距離が遠いフォローは提案しない');
   const nocap = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 不明', null, { driverId: 1 }), 100), route('DCX02', fast, 60)] });
   eq(nocap.candidates.length, 0, '能力不明を含むフォローは提案しない');
@@ -156,33 +172,92 @@ function twoRoutes() {
 
 // ===== 3c. フォロー: 個人負担（フォローする側の延長）上限 / 追加所要時間の扱い =====
 (function followerLimit() {
-  eq(Core.DEFAULT_CONFIG.FOLLOW_MAX_EXTENSION_MINUTES, 30, '延長上限の初期値は30分');
+  eq(Core.DEFAULT_CONFIG.MAX_END_EXTENSION_MINUTES, 30, '延長上限の初期値は30分');
   // 既定(30分)では、フォローする側が +54分 延びる提案は不採用（全体の最終終了が改善していても）
-  const def = Core.buildCapabilityPlan({ routes: twoRoutes() });
+  const def = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: 30 } });
   ok(!def.candidates.some((c) => c.type === 'follow'), '延長が上限超過のフォローは採用しない');
-  ok(def.rejectedCounts.follower_overload >= 1, '却下理由 follower_overload を集計');
+  ok(def.rejectedCounts.extension_exceeded >= 1, '却下理由 extension_exceeded を集計');
   // 上限を緩めれば採用され、延長分・上限値・追加時間未算入が明示される
-  const loose = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 90 } });
+  const loose = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: 90 } });
   const f = loose.candidates.find((c) => c.type === 'follow');
   ok(!!f, '上限90分なら採用');
   ok(f.followerExtensionMinutes > 30 && f.followerExtensionMinutes <= 90, '延長分を保持');
-  eq(f.followerExtensionLimitMinutes, 90, '上限値を保持');
+  eq(f.extensionLimitMinutes, 90, '上限値を保持');
   eq(f.additionalTimeIncluded, false, '追加所要時間（受け渡し・追加移動）は含まれない');
   ok(f.note.indexOf('追加所要時間') >= 0 && f.note.indexOf('含まれていない') >= 0, '参考予測であることを明示');
   // 上限ちょうどは採用（境界）、1分下回ると不採用
-  const edge = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: f.followerExtensionMinutes } });
+  const edge = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: f.followerExtensionMinutes } });
   ok(edge.candidates.some((c) => c.type === 'follow'), '延長=上限は採用');
-  const under = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: f.followerExtensionMinutes - 1 } });
+  const under = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: f.followerExtensionMinutes - 1 } });
   ok(!under.candidates.some((c) => c.type === 'follow'), '延長が上限を1分でも超えれば不採用');
   // 稼働上限が不明なら引き続き要手動確認
   ok(f.unconfirmed.some((u) => u.code === 'duty_limit') && f.constraintStatus === 'manual_check', '稼働上限不明は要手動確認のまま');
   // 稼働上限超過は従来どおり却下
   const dl = (v) => Object.assign({ vehicleClass: 'Standard', cycles: [1, 2, 3], arrivalMinutes: 480, affiliation: 'P1', dutyLimitEndMinutes: v });
-  const ok2 = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, dl(1200))), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, dl(1200))), 60)] }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 90 } });
+  const ok2 = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, dl(1200))), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, dl(1200))), 60)] }, { config: { MAX_END_EXTENSION_MINUTES: 90 } });
   ok(ok2.candidates.some((c) => c.type === 'follow'), '稼働上限内なら採用');
-  const ng = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, dl(1200))), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, dl(13 * 60 + 5))), 60)] }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 90 } });
+  const ng = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, dl(1200))), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, dl(13 * 60 + 5))), 60)] }, { config: { MAX_END_EXTENSION_MINUTES: 90 } });
   ok(!ng.candidates.some((c) => c.type === 'follow'), '稼働上限超過は従来どおり却下');
   assertClean([def, loose, edge, under, ok2, ng], 'フォロー上限');
+})();
+
+// ===== 3d. 個人の終了時刻延長上限（入替・フォロー・エリア再配置に共通） =====
+(function endExtensionLimit() {
+  eq(Core.DEFAULT_CONFIG.MAX_END_EXTENSION_MINUTES, 30, '共通の既定値は30分');
+  // --- 2名の入替: 上限ちょうど / 1分超過 ---
+  const base = capPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: 9999 } });
+  const sw = base.candidates.find((c) => c.type === 'swap');
+  ok(!!sw && sw.maxEndExtensionMinutes > 30, '前提: 入替で速川が30分超延びる');
+  const ext = sw.maxEndExtensionMinutes;
+  const atLimit = capPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: ext } });
+  ok(atLimit.candidates.some((c) => c.type === 'swap'), '入替: 延長=上限ちょうどは採用');
+  const over = capPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: ext - 1 } });
+  ok(!over.candidates.some((c) => c.type === 'swap'), '入替: 1分超過は不採用');
+  ok(over.rejectedCounts.extension_exceeded >= 1, '入替: 却下理由 extension_exceeded を集計');
+  const def = capPlan({ routes: twoRoutes() }, { config: { MAX_END_EXTENSION_MINUTES: 30 } });
+  ok(!def.candidates.some((c) => c.type === 'swap'), '入替: 既定(30分)では30分超の延長は不採用');
+  eq(sw.extensionLimitMinutes, 9999, '入替: 上限値を保持');
+  // 担当者のうち1名のみ超過でも不採用（遅田は短縮・速川のみ超過）
+  ok(sw.sides.filter((x) => x.endDeltaMinutes < -30).length === 1, '前提: 超過は1名のみ');
+  // --- 能力データ不足: 上限内とみなさない（採用しない・理由を表示） ---
+  const nc = capPlan({ routes: [route('DCX01', drv('架空 不明', null, { driverId: 1 }), 100), route('DCX02', fast, 60)] }, { config: { MAX_END_EXTENSION_MINUTES: 9999 } });
+  eq(nc.candidates.length, 0, '能力不明を含む入替は採用しない');
+  ok(nc.excluded.some((e) => e.reason === 'capability_insufficient'), '理由: 能力データ不足');
+  // --- 3名の再配置で1名のみ超過 ---
+  const A = drv('架空 甲', 20, { driverId: 1, transportId: 'TA' });
+  const B = drv('架空 乙', 20, { driverId: 2, transportId: 'TB' });
+  const C = drv('架空 丙', 20, { driverId: 3, transportId: 'TC' });
+  const db3 = expDb({ TA: { 姪浜: 3, 愛宕: 40 }, TB: { 愛宕: 3, 前原: 40 }, TC: { 前原: 3, 姪浜: 40 } });
+  const rot = (extra) => [
+    route('DCX01', A, 60, { areas: [{ label: '姪浜', count: 30 }] }),
+    route('DCX02', B, 100, { areas: [{ label: '愛宕', count: 30 }] }),
+    route('DCX03', C, 80, { areas: [{ label: '前原', count: 30 }] }),
+  ];
+  const full = Core.buildAreaExperiencePlan({ routes: rot(), experienceDb: db3 });
+  const rp = full.plans.find((p) => p.kind === 'rotation');
+  ok(!!rp && rp.driverCount === 3, '前提: 上限なしでは3名の再配置プラン');
+  const exts = rp.members.map((m) => m.driverEndExtensionMinutes);
+  ok(exts.filter((x) => x > 30).length === 1, '前提: 3名中1名のみ30分超過');
+  eq(rp.maxEndExtensionMinutes, Math.max.apply(null, exts), 'プランの最大延長 = 各人の最大');
+  const lim30 = Core.buildAreaExperiencePlan({ routes: rot(), experienceDb: db3 }, { config: { MAX_END_EXTENSION_MINUTES: 30 } });
+  ok(!lim30.plans.some((p) => p.driverCount === 3), '3名再配置: 1名のみ超過でもそのプランは採用しない');
+  ok(lim30.plans.every((p) => p.members.every((m) => m.driverEndExtensionMinutes === null || m.driverEndExtensionMinutes <= 30)), '採用された全プランの全員が上限内');
+  const atL = Core.buildAreaExperiencePlan({ routes: rot(), experienceDb: db3 }, { config: { MAX_END_EXTENSION_MINUTES: rp.maxEndExtensionMinutes } });
+  ok(atL.plans.some((p) => p.driverCount === 3), '3名再配置: 最大延長=上限ちょうどは採用');
+  const underL = Core.buildAreaExperiencePlan({ routes: rot(), experienceDb: db3 }, { config: { MAX_END_EXTENSION_MINUTES: rp.maxEndExtensionMinutes - 1 } });
+  ok(!underL.plans.some((p) => p.driverCount === 3), '3名再配置: 1分超過は不採用');
+  // --- エリア: 能力データ不足は上限内とみなさず「算出不可・要手動確認」 ---
+  const Cn = drv('架空 丙', null, { driverId: 3, transportId: 'TC' });
+  const nc3 = Core.buildAreaExperiencePlan({ routes: [route('DCX01', A, 60, { areas: [{ label: '姪浜', count: 30 }] }), route('DCX02', B, 100, { areas: [{ label: '愛宕', count: 30 }] }), route('DCX03', Cn, 80, { areas: [{ label: '前原', count: 30 }] })], experienceDb: db3 }, { config: { MAX_END_EXTENSION_MINUTES: 9999 } });
+  nc3.plans.forEach((p) => {
+    const hasNull = p.members.some((m) => m.driverEndExtensionMinutes === null);
+    if (hasNull) {
+      eq(p.maxEndExtensionMinutes, null, '算出不可を含むプランの最大延長は null');
+      ok(p.unconfirmed.some((u) => u.code === 'end_extension') && p.constraintStatus === 'manual_check', '算出不可・要手動確認');
+    }
+  });
+  ok(nc3.plans.length > 0 && nc3.plans.some((p) => p.maxEndExtensionMinutes === null), '能力不明を含むプランは除外せず要手動確認として残る');
+  assertClean([base, atLimit, over, def, nc, full, lim30, atL, underL, nc3], '延長上限');
 })();
 
 // ===== 4. 能力データ不足は除外（補完しない）・NaN/undefined/null =====

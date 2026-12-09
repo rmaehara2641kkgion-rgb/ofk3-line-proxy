@@ -45,8 +45,8 @@
     FOLLOW_HEAVY_OVER_AVG_MIN: 30,
     FOLLOW_LIGHT_UNDER_AVG_MIN: 15,
     FOLLOW_MIN_SPARE_MIN: 20,
-    /** フォローする側（荷物を受け持つ側）の終了予測の延長上限（分）。超える提案は採用しない。設定可能・初期値30分 */
-    FOLLOW_MAX_EXTENSION_MINUTES: 30,
+    /** 個人の終了時刻延長上限（分）。入替・再配置・フォローのいずれでも、対象者の誰か1人でも自分の現在の終了予測より延びる分がこれを超える提案は採用しない。設定可能・初期値30分 */
+    MAX_END_EXTENSION_MINUTES: 30,
     /** エリア適合の基準日数（この日数以上の経験があるエリアを「適合」とする） */
     AREA_FIT_MIN_DAYS: 3,
     /** 再配置1プランあたりの最低経験値改善（加重経験日数の合計） */
@@ -80,6 +80,7 @@
     duty_limit: '稼働上限',
     affiliation: '配送パートナー所属',
     time_window: '時間指定リスク',
+    end_extension: '個人の終了時刻延長（算出不可）',
   });
 
   // ===== 数値・時刻・氏名ユーティリティ =====
@@ -410,6 +411,23 @@
     });
   }
 
+  /**
+   * 個人の終了時刻延長（分）: driverUnit が targetUnit のコースを担当した場合の終了予測 − 自分の現在の終了予測。
+   * 算出できない場合は null（上限内とみなさない → 呼び出し側で「算出不可・要手動確認」）。
+   */
+  function endExtensionOf(driverUnit, targetUnit, cfg) {
+    if (!driverUnit || !targetUnit || !driverUnit.cap || !driverUnit.cap.ok) return null;
+    var cur = modelRoutes(driverUnit.routes, driverUnit.cap.value, cfg);
+    var nxt = modelRoutes(targetUnit.routes, driverUnit.cap.value, cfg);
+    if (!cur || !nxt) return null;
+    return round(nxt.endMinutes) - round(cur.endMinutes);
+  }
+
+  function extensionLimit(cfg) {
+    var v = Number(cfg.MAX_END_EXTENSION_MINUTES);
+    return isFinite(v) && v >= 0 ? v : 30;
+  }
+
   /** 時間指定リスクの悪化判定用スカラー（遅延見込みを要注意より重くする） */
   function twScore(r) {
     return r.late * 1000 + r.caution;
@@ -533,7 +551,7 @@
       eligible.push(u);
     });
 
-    var rejected = { vehicle_or_slot: 0, below_threshold: 0, final_finish_worse: 0, time_window_worse: 0, constraint_violation: 0, follower_overload: 0 };
+    var rejected = { vehicle_or_slot: 0, below_threshold: 0, final_finish_worse: 0, time_window_worse: 0, constraint_violation: 0, extension_exceeded: 0 };
     var candidates = [];
 
     for (var i = 0; i < eligible.length; i++) {
@@ -548,6 +566,13 @@
         var aOnB = modelRoutes(B.routes, A.cap.value, cfg);
         var bOnA = modelRoutes(A.routes, B.cap.value, cfg);
         if (!aOnB || !bOnA) continue;
+        // 個人の終了時刻延長上限: 2名のうち1名でも超えれば採用しない（上限ちょうどは可）
+        var extA = round(aOnB.endMinutes) - round(A.before.endMinutes);
+        var extB = round(bOnA.endMinutes) - round(B.before.endMinutes);
+        if (extA > extensionLimit(cfg) || extB > extensionLimit(cfg)) {
+          rejected.extension_exceeded++;
+          continue;
+        }
         var worsenA = aOnB.endMinutes - A.before.endMinutes;
         var worsenB = bOnA.endMinutes - B.before.endMinutes;
         // 合計配送時間の短縮（積込・往復移動はコース側属性のため入替で不変 → 終了時刻の合計短縮と一致）
@@ -586,6 +611,8 @@
         if (!twEval && (A.twBefore.windows || B.twBefore.windows)) unknownCodes.push('time_window');
         candidates.push({
           type: 'swap',
+          maxEndExtensionMinutes: Math.max(0, extA, extB),
+          extensionLimitMinutes: extensionLimit(cfg),
           totalImprovementMinutes: total,
           finalFinishImprovementMinutes: finalImp,
           finalFinishBefore: formatHM(finalBefore),
@@ -749,8 +776,9 @@
         var totalDelta = round(H.before.deliveryMinutes + L.before.deliveryMinutes) - round(hAfter.deliveryMinutes + lAfter.deliveryMinutes);
         // 個人負担の上限: フォローする側の終了予測の延長が上限を超える提案は、全体の最終終了が改善しても採用しない
         var followerExtension = round(lAfter.endMinutes) - round(L.before.endMinutes);
-        if (isFinite(Number(cfg.FOLLOW_MAX_EXTENSION_MINUTES)) && followerExtension > Number(cfg.FOLLOW_MAX_EXTENSION_MINUTES)) {
-          rejected.follower_overload++;
+        var heavyExtension = round(hAfter.endMinutes) - round(H.before.endMinutes);
+        if (followerExtension > extensionLimit(cfg) || heavyExtension > extensionLimit(cfg)) {
+          rejected.extension_exceeded++;
           return;
         }
         // スワップと同じ原則: 合計配送時間が設定値以上改善・最終終了が悪化しない・稼働上限・時間指定
@@ -788,7 +816,8 @@
           // 受け渡し時間・追加移動時間を算出できるデータ（受け渡し地点・所要時間）が現行システムに無いため、根拠のない値は設定しない
           additionalTimeIncluded: false,
           followerExtensionMinutes: followerExtension,
-          followerExtensionLimitMinutes: Number(cfg.FOLLOW_MAX_EXTENSION_MINUTES),
+          maxEndExtensionMinutes: Math.max(0, followerExtension, heavyExtension),
+          extensionLimitMinutes: extensionLimit(cfg),
           note: '追加所要時間（荷物の受け渡し・追加の移動）は含まれていない参考予測です。実際の終了はこれより遅くなる可能性があります',
           sides: [
             {
@@ -1249,6 +1278,9 @@
     // 実データで違反が確定する制約（車両区分・Cycle・着車/出発・稼働上限）は禁止。データ不足は禁止せず後段で「要手動確認」とする
     var m = driverUnit.cap.ok ? modelRoutes(targetUnit.routes, driverUnit.cap.value, cfg) : null;
     if (checkDriverMove(driverUnit.driver, targetUnit, m ? m.endMinutes : null).violations.length) return false;
+    // 個人の終了時刻延長上限: 超過が確定する組み合わせは候補から除外（制約内で最適な割当を探索）。算出不可は除外せず後段で要手動確認
+    var ext = endExtensionOf(driverUnit, targetUnit, cfg);
+    if (ext !== null && ext > extensionLimit(cfg)) return false;
     // 時間指定: 能力が両方取得でき評価可能なら、リスク（遅延見込み・要注意）が悪化する割当は禁止
     if (driverUnit.cap.ok && targetUnit.cap.ok) {
       var now = unitTimeWindowRisk(targetUnit.routes, targetUnit.cap.value, cfg);
@@ -1287,6 +1319,8 @@
         inexperiencedAfter: to.status === 'inexperienced',
         unknownAreas: target.unknownAreas || [],
         timeImpact: memberTimeImpact(target, members[ti], members[di], cfgRef),
+        driverEndExtensionMinutes: endExtensionOf(members[di], target, cfgRef),
+        extensionLimitMinutes: extensionLimit(cfgRef),
         unconfirmedCodes: checkDriverMove(
           members[di].driver,
           target,
@@ -1294,7 +1328,7 @@
             var mm = members[di].cap.ok ? modelRoutes(target.routes, members[di].cap.value, cfgRef) : null;
             return mm ? mm.endMinutes : null;
           })()
-        ).unknowns,
+        ).unknowns.concat(endExtensionOf(members[di], target, cfgRef) === null ? ['end_extension'] : []),
       };
     });
     rows.sort(function (a, b) {
@@ -1321,6 +1355,20 @@
       routeCodes: routeCodes,
       totalGainDays: round1(gain),
       timeImpact: planTimeImpact(rows),
+      // 個人の終了時刻延長: 1名でも算出不可なら null（上限内とみなさない）
+      maxEndExtensionMinutes: rows.some(function (r) {
+        return r.driverEndExtensionMinutes === null;
+      })
+        ? null
+        : Math.max.apply(
+            null,
+            [0].concat(
+              rows.map(function (r) {
+                return r.driverEndExtensionMinutes;
+              })
+            )
+          ),
+      extensionLimitMinutes: extensionLimit(cfgRef),
       unconfirmed: toUnconfirmed(unknownCodes),
       constraintStatus: unknownCodes.length ? 'manual_check' : 'confirmed',
     };

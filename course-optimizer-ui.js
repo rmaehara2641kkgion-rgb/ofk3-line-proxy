@@ -77,6 +77,16 @@
     return '<span style="font-size:11px;padding:1px 6px;border-radius:4px;font-weight:500;' + style + '">' + esc(text) + '</span>';
   }
 
+  /** 個人の終了時刻延長（最大）と上限。算出できない場合は「算出不可・要手動確認」（上限内とみなさない） */
+  function extensionLine(c) {
+    if (!c) return '';
+    if (c.maxEndExtensionMinutes === null) {
+      return '<p class="text-xs text-amber-600 mt-1">⚠️ 個人の終了時刻延長: 算出不可・要手動確認（上限 ' + esc(c.extensionLimitMinutes) + '分延長）</p>';
+    }
+    if (!isNum(c.maxEndExtensionMinutes)) return '';
+    return '<p class="text-xs text-ink-lighter mt-1">個人の終了時刻延長（最大）: ' + esc(fmtDelta(-c.maxEndExtensionMinutes)) + '（上限 ' + esc(c.extensionLimitMinutes) + '分延長）</p>';
+  }
+
   function constraintLine(c) {
     // 制約未確認の提案を「実行可能」と断定しない。確認済みの場合も「入力データ上の制約違反なし」に留める
     if (!c || c.constraintStatus === 'confirmed') {
@@ -148,7 +158,7 @@
       constraintLine(c) +
       (c.worsenWarning ? '<p class="text-xs text-amber-600 mt-1">⚠️ ' + esc(c.worsenWarning) + '</p>' : '') +
       (c.note ? '<p class="text-xs mt-1 ' + (c.additionalTimeIncluded === false ? 'text-amber-600' : 'text-ink-lighter') + '">' + (c.additionalTimeIncluded === false ? '⚠️ ' : '') + esc(c.note) + '</p>' : '') +
-      (isFollow && isNum(c.followerExtensionMinutes) ? '<p class="text-xs text-ink-lighter mt-1">フォローする側の終了予測: ' + esc(fmtDelta(-c.followerExtensionMinutes)) + '（上限 ' + esc(c.followerExtensionLimitMinutes) + '分延長）</p>' : '') +
+      extensionLine(c) +
       '</div>'
     );
   }
@@ -172,7 +182,7 @@
     var h = '<div class="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs mb-3">';
     h += '<p class="font-bold mb-1">能力ベース最適化（ドライバー配送能力 個/h に基づく）</p>';
     h += '<p>評価対象 <strong>' + esc(s.evaluableCount) + '</strong>名 / 能力データ不足で除外 <strong>' + esc(s.capabilityInsufficientCount) + '</strong>名 / 個別候補 <strong>' + esc(s.candidateCount) + '</strong>件 / 同時実行プラン <strong>' + esc(s.planActionCount) + '</strong>件（合計配送時間 ' + esc(fmtDelta(res.plan.totalImprovementMinutes)) + ' / 最終終了の最大短縮 ' + esc(fmtMin(res.plan.maxFinalFinishImprovementMinutes)) + '）</p>';
-    h += '<p class="text-ink-lighter mt-1">採用条件: 合計配送時間が' + esc(cfg.MIN_IMPROVEMENT_MINUTES) + '分以上短縮・最終終了時刻が悪化しない・稼働上限を超えない・時間指定リスクが悪化しない。稼働上限・所属などデータが無い項目は「制約未確認・要手動確認」と表示します（要手動確認 候補 ' + esc(s.manualCheckCandidateCount) + '件 / プラン ' + esc(s.manualCheckPlanActionCount) + '件）。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持。フォロー提案は、フォローする側の終了予測の延長が' + esc(cfg.FOLLOW_MAX_EXTENSION_MINUTES) + '分以内のものに限ります。フォロー提案の時間は、荷物の受け渡し・追加移動の時間を含まない参考予測です。能力値が無い場合は補完せず除外します。</p></div>';
+    h += '<p class="text-ink-lighter mt-1">採用条件: 合計配送時間が' + esc(cfg.MIN_IMPROVEMENT_MINUTES) + '分以上短縮・最終終了時刻が悪化しない・稼働上限を超えない・時間指定リスクが悪化しない。稼働上限・所属などデータが無い項目は「制約未確認・要手動確認」と表示します（要手動確認 候補 ' + esc(s.manualCheckCandidateCount) + '件 / プラン ' + esc(s.manualCheckPlanActionCount) + '件）。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持。入替・再配置・フォローのいずれも、対象者の誰か1人でも終了予測が' + esc(cfg.MAX_END_EXTENSION_MINUTES) + '分を超えて延びる提案は採用しません（算出できない場合は「算出不可・要手動確認」）。フォロー提案の時間は、荷物の受け渡し・追加移動の時間を含まない参考予測です。能力値が無い場合は補完せず除外します。</p></div>';
     var plan = res.plan.actions;
     if (!res.candidates.length) {
       h += '<div class="text-center py-10"><p class="text-sm text-ink-lighter">現在のアサインから、条件を満たす入替・フォロー提案はありません。</p></div>';
@@ -214,13 +224,14 @@
 
   function renderMemberTime(m) {
     var t = m.timeImpact;
+    var extLine = extensionLine({ maxEndExtensionMinutes: m.driverEndExtensionMinutes === undefined ? undefined : m.driverEndExtensionMinutes, extensionLimitMinutes: m.extensionLimitMinutes }).replace('個人の終了時刻延長（最大）', '推奨担当者の終了時刻延長');
     var unk = m.unknownAreas && m.unknownAreas.length
       ? '<p class="text-amber-600 mt-1">データ不足エリア（未経験とは扱いません）: ' + esc(m.unknownAreas.join('、')) + '</p>' : '';
     if (!t || !t.evaluable) {
-      return unk + '<p class="text-ink-lighter mt-1">終了予測（能力ベース・参考）: 算出不可（配送能力データなし）</p>';
+      return extLine + unk + '<p class="text-ink-lighter mt-1">終了予測（能力ベース・参考）: 算出不可（配送能力データなし）</p>';
     }
     var worse = t.afterEndMinutes > t.beforeEndMinutes;
-    return unk + '<p class="mt-1 ' + (worse ? 'text-amber-600' : 'text-ink-lighter') + '">' + (worse ? '⚠️ ' : '') +
+    return extLine + unk + '<p class="mt-1 ' + (worse ? 'text-amber-600' : 'text-ink-lighter') + '">' + (worse ? '⚠️ ' : '') +
       '終了予測（能力ベース・参考）: ' + esc(fmtTime(t.beforeEnd)) + ' → ' + esc(fmtTime(t.afterEnd)) + '（' + esc(fmtDelta(t.endDeltaMinutes)) + '）' +
       (worse ? ' 経験値は改善しますが、能力ベースの終了予測は悪化します' : '') + '</p>';
   }
@@ -259,6 +270,7 @@
     h += '</div>';
     h += '<p class="mt-2">最適化対象外 <strong>' + esc(s.excludedDriverCount) + '</strong>名' +
       (s.excludedReasons.length ? '（' + s.excludedReasons.map(function (r) { return esc(r.label) + ' ' + esc(r.drivers) + '名'; }).join(' / ') + '）' : '') + '</p>';
+    h += '<p class="text-ink-lighter mt-2">個人の終了時刻延長上限: ' + esc(cfg.MAX_END_EXTENSION_MINUTES) + '分（上限を超える組み合わせは候補から除外して最適化。能力データ不足で算出できない場合は「算出不可・要手動確認」）。</p>';
     h += '<p class="text-ink-lighter mt-2">' + esc(s.fitDefinition) + '（現在の基準日: ' + esc(s.fitMinDays) + '日以上）</p>';
     h += '<p class="text-ink-lighter mt-1">経験値データ未登録は「データなし」、登録済みで対象エリアの経験が無い場合は「未経験（0日）」として区別しています。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持し、現在経験のあるエリアから未経験エリアへの割当と、時間指定の遅延見込みが増える割当は行いません。配送時間はここでは算出せず、「比較」で参考予測として表示します。</p>';
     h += '</div>';
@@ -276,6 +288,7 @@
           (p.timeImpact && p.timeImpact.evaluable
             ? '<p class="text-xs mt-1 ' + (p.timeImpact.worsened ? 'text-amber-600' : 'text-ink-lighter') + '">プラン全体（能力ベース・参考）: 合計配送時間 ' + esc(fmtMin(p.timeImpact.totalDeliveryBeforeMinutes)) + ' → ' + esc(fmtMin(p.timeImpact.totalDeliveryAfterMinutes)) + ' / 最終終了 ' + esc(fmtTime(p.timeImpact.finalEndBefore)) + ' → ' + esc(fmtTime(p.timeImpact.finalEndAfter)) + (p.timeImpact.worsened ? ' ⚠️ 経験値は改善しますが、能力ベースの終了予測は悪化します' : '') + '</p>'
             : '<p class="text-xs text-ink-lighter mt-1">プラン全体の終了予測: 算出不可（配送能力データなし）</p>') +
+          extensionLine(p) +
           constraintLine(p) +
           (p.members.some(function (m) { return isNum(m.gainDays) && m.gainDays < 0; })
             ? '<p class="text-xs text-amber-600 mt-1">⚠️ このプランには経験値が下がるコースが含まれます（全体では改善。再配置は一括で検討してください）</p>' : '') +
@@ -502,10 +515,10 @@
     return isFinite(v) && v >= 0 ? v : Core.DEFAULT_CONFIG.MIN_IMPROVEMENT_MINUTES;
   }
 
-  function readFollowMaxExtension() {
-    var el = root.document && root.document.getElementById('opt-follow-max-extension');
+  function readMaxEndExtension() {
+    var el = root.document && root.document.getElementById('opt-max-end-extension');
     var v = el ? parseFloat(el.value) : NaN;
-    return isFinite(v) && v >= 0 ? v : Core.DEFAULT_CONFIG.FOLLOW_MAX_EXTENSION_MINUTES;
+    return isFinite(v) && v >= 0 ? v : Core.DEFAULT_CONFIG.MAX_END_EXTENSION_MINUTES;
   }
 
   function paint() {
@@ -528,7 +541,7 @@
       root.alert('先にドライバー実績データをアップロードしてください');
       return;
     }
-    state.result = computeAll(env, { MIN_IMPROVEMENT_MINUTES: readMinImprovement(), FOLLOW_MAX_EXTENSION_MINUTES: readFollowMaxExtension() });
+    state.result = computeAll(env, { MIN_IMPROVEMENT_MINUTES: readMinImprovement(), MAX_END_EXTENSION_MINUTES: readMaxEndExtension() });
     paint();
   }
 

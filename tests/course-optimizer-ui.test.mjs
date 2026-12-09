@@ -110,6 +110,7 @@ eq(byCode.DCX03.areas.length, 2, '複数エリアのコース');
 eq(Core.driverIdentityKey({ driverId: 8 }), Core.driverIdentityKey({ driverId: 8, name: '別表記' }), '同一driverIdは同一人物');
 
 // 2. run(): 実画面と同じ流れ
+el('opt-max-end-extension').value = '9999'; // 既存の検証は延長上限と無関係（上限の既定値/動作は専用テストで確認）
 UI.run();
 const html = els['optimization-results'].innerHTML;
 ok(html.length > 0 && !els['optimization-results'].classes.has('hidden'), '結果コンテナを表示');
@@ -127,7 +128,7 @@ const res = UI._computeAll(
     extractAreaLabels: ASC.extractAreaLabelsFromAddresses, resolveTransportId: ASC.resolveTransportIdForName,
     experienceDb: globalThis.AssignSupport.getExperienceDb(),
   },
-  {}
+  { MAX_END_EXTENSION_MINUTES: 9999 }
 );
 const badCodes = ['DCX03', 'DCX04', 'DCX05'];
 ok(res.capability.candidates.every((c) => !c.routeCodes.some((rc) => badCodes.indexOf(rc) >= 0)), '能力不明コースは提案に含まれない');
@@ -188,7 +189,7 @@ ok(UI._render.renderCapability(evil).indexOf('<img') < 0, '氏名の HTML はエ
 // 6c. 時間表示は符号でなく言葉（短縮 / 延長 / 変化なし）。内部値は変更しない
 (function timeWording() {
   const R = UI._render;
-  const mk = (total, fin, endDelta) => ({ type: 'follow', totalImprovementMinutes: total, finalFinishImprovementMinutes: fin, finalFinishBefore: '14:00', finalFinishAfter: '13:50', packagesMoved: 5, additionalTimeIncluded: false, followerExtensionMinutes: 12, followerExtensionLimitMinutes: 30, note: '追加所要時間（荷物の受け渡し・追加の移動）は含まれていない参考予測です。実際の終了はこれより遅くなる可能性があります', constraintStatus: 'manual_check', unconfirmed: [{ code: 'duty_limit', label: '稼働上限' }], sides: [{ driverName: '架空 甲', capability: 20, fromRouteCodes: ['DCX01'], toRouteCodes: ['DCX01'], beforeEnd: '14:00', afterEnd: '13:50', endDeltaMinutes: endDelta, beforeDeliveryMinutes: 100, afterDeliveryMinutes: 90 }, { driverName: '架空 乙', capability: 25, fromRouteCodes: ['DCX02'], toRouteCodes: ['DCX02'], beforeEnd: '12:00', afterEnd: '12:12', endDeltaMinutes: -12, beforeDeliveryMinutes: 60, afterDeliveryMinutes: 72 }], inPlan: true });
+  const mk = (total, fin, endDelta) => ({ type: 'follow', totalImprovementMinutes: total, finalFinishImprovementMinutes: fin, finalFinishBefore: '14:00', finalFinishAfter: '13:50', packagesMoved: 5, additionalTimeIncluded: false, followerExtensionMinutes: 12, maxEndExtensionMinutes: 12, extensionLimitMinutes: 30, note: '追加所要時間（荷物の受け渡し・追加の移動）は含まれていない参考予測です。実際の終了はこれより遅くなる可能性があります', constraintStatus: 'manual_check', unconfirmed: [{ code: 'duty_limit', label: '稼働上限' }], sides: [{ driverName: '架空 甲', capability: 20, fromRouteCodes: ['DCX01'], toRouteCodes: ['DCX01'], beforeEnd: '14:00', afterEnd: '13:50', endDeltaMinutes: endDelta, beforeDeliveryMinutes: 100, afterDeliveryMinutes: 90 }, { driverName: '架空 乙', capability: 25, fromRouteCodes: ['DCX02'], toRouteCodes: ['DCX02'], beforeEnd: '12:00', afterEnd: '12:12', endDeltaMinutes: -12, beforeDeliveryMinutes: 60, afterDeliveryMinutes: 72 }], inPlan: true });
   const h = R.renderCandidate(mk(10, 10, 10), 0, { prefix: 'プラン', showPlanFlag: false });
   ok(h.indexOf('10分短縮') >= 0, '10分短縮');
   ok(h.indexOf('12分延長') >= 0, '延長は「12分延長」');
@@ -198,6 +199,20 @@ ok(UI._render.renderCapability(evil).indexOf('<img') < 0, '氏名の HTML はエ
   ok(h.indexOf('追加所要時間') >= 0 && h.indexOf('含まれていない参考予測') >= 0, 'フォローは追加所要時間を含まない参考予測と明示');
   ok(h.indexOf('上限 30分延長') >= 0, '延長上限を表示');
   ok(!/NaN|undefined|null/.test(h + hz), 'NaN/undefined/null なし');
+})();
+
+// 6d. 個人の終了時刻延長: 算出不可は上限内とみなさず「算出不可・要手動確認」
+(function extensionRendering() {
+  const R = UI._render;
+  const base = { type: 'swap', totalImprovementMinutes: 10, finalFinishImprovementMinutes: 5, finalFinishBefore: '14:00', finalFinishAfter: '13:55', sides: [], inPlan: true, constraintStatus: 'confirmed', unconfirmed: [], extensionLimitMinutes: 30 };
+  const ng = R.renderCandidate(Object.assign({}, base, { maxEndExtensionMinutes: null }), 0, { prefix: 'プラン', showPlanFlag: false });
+  ok(ng.indexOf('算出不可・要手動確認') >= 0, '延長が算出不可なら「算出不可・要手動確認」');
+  const g = R.renderCandidate(Object.assign({}, base, { maxEndExtensionMinutes: 30 }), 0, { prefix: 'プラン', showPlanFlag: false });
+  ok(g.indexOf('30分延長') >= 0 && g.indexOf('上限 30分延長') >= 0, '延長(最大)と上限を表示');
+  ok(!/NaN|undefined|null/.test(ng + g), 'NaN/undefined/null なし');
+  // 画面の既定値は30分
+  const input = UI._computeAll({ assignmentData: [], driverDB: {} }, {});
+  ok(input.capability.config.MAX_END_EXTENSION_MINUTES === 30, '既定の個人の終了時刻延長上限は30分');
 })();
 
 // 7. 事前条件: アサイン未取込ならアラートして終了（既存挙動の維持）
