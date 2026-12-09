@@ -1057,7 +1057,7 @@
     '@page{size:A4 portrait;margin:10mm 10mm 14mm 10mm;' +
     '@bottom-center{content:"OFK3 配送管理システム / 社内管理用　（" counter(page) " / " counter(pages) "）";' +
     'font-size:8pt;color:#000;vertical-align:top;padding-top:2mm}}' +
-    'html,body{background:#fff!important;margin:0!important;padding:0!important;height:auto!important;overflow:visible!important}' +
+    'html,body{background:#fff!important;margin:0!important;padding:0!important;height:auto!important;min-height:0!important;overflow:visible!important}' +
     'body.' + PRINT_BODY_CLASS + ' > *:not(#' + PRINT_SHEET_ID + '){display:none!important}' +
     'body.' + PRINT_BODY_CLASS + ' #' + PRINT_SHEET_ID + '{display:block!important;position:static;color:#000;background:#fff;' +
     'font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;font-size:10pt;line-height:1.25;box-sizing:border-box;' +
@@ -1065,11 +1065,12 @@
     '#' + PRINT_SHEET_ID + ' *{box-sizing:border-box}' +
     '#' + PRINT_SHEET_ID + ' .pr-title{font-size:15pt;font-weight:700;margin:0 0 1mm}' +
     '#' + PRINT_SHEET_ID + ' .pr-date{font-size:9pt;text-align:right;margin:0 0 2mm}' +
-    '#' + PRINT_SHEET_ID + ' .pr-head{display:flex;border:1.5px solid #000;margin-bottom:3mm}' +
-    '#' + PRINT_SHEET_ID + ' .pr-head > div{padding:2mm 3mm;border-right:1px solid #000;min-width:0}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head{display:flex;flex-wrap:wrap;border:1.5px solid #000;margin-bottom:3mm}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head > div{padding:1.5mm 3mm;border-right:1px solid #000;min-width:0}' +
     '#' + PRINT_SHEET_ID + ' .pr-head > div:last-child{border-right:0}' +
-    '#' + PRINT_SHEET_ID + ' .pr-head .pr-name{flex:3}' +
-    '#' + PRINT_SHEET_ID + ' .pr-head .pr-tid,#' + PRINT_SHEET_ID + ' .pr-head .pr-cap,#' + PRINT_SHEET_ID + ' .pr-head .pr-cnt{flex:1.4}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head .pr-name{flex:1 1 100%;border-right:0;border-bottom:1px solid #000}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head .pr-tid{flex:2 1 0}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head .pr-cap,#' + PRINT_SHEET_ID + ' .pr-head .pr-cnt{flex:1 1 0}' +
     '#' + PRINT_SHEET_ID + ' .pr-lbl{font-size:8pt;display:block}' +
     '#' + PRINT_SHEET_ID + ' .pr-val{font-size:12pt;font-weight:700;overflow-wrap:anywhere;word-break:break-all}' +
     '#' + PRINT_SHEET_ID + ' .pr-name .pr-val{font-size:14pt}' +
@@ -1185,7 +1186,11 @@
     return sheet;
   }
 
-  function cleanupPrintSheet() {
+  function isPrintMediaActive() {
+    return !!(window.matchMedia && window.matchMedia('print').matches);
+  }
+
+  function removePrintArtifacts() {
     var sheet = el(PRINT_SHEET_ID);
     if (sheet && sheet.parentNode) sheet.parentNode.removeChild(sheet);
     var st = el(PRINT_STYLE_ID);
@@ -1193,14 +1198,42 @@
     document.body.classList.remove(PRINT_BODY_CLASS);
   }
 
-  // 固定の関数参照を使うため、何度 addEventListener しても重複登録されない
-  function onAfterPrint() {
-    window.removeEventListener('afterprint', onAfterPrint);
-    cleanupPrintSheet();
+  // 後始末の起点（afterprint / 印刷メディア終了 / 印刷後の最初の操作）は固定関数参照にして重複登録を防ぐ。
+  // 印刷プレビュー表示中（印刷メディア有効中）は、どの経路でも DOM を削除しない。
+  var printMql = null;
+
+  function disarmPrintCleanup() {
+    window.removeEventListener('afterprint', onPrintCleanupSignal);
+    document.removeEventListener('pointerdown', onPrintCleanupSignal, true);
+    document.removeEventListener('keydown', onPrintCleanupSignal, true);
+    if (printMql && printMql.removeEventListener) printMql.removeEventListener('change', onPrintCleanupSignal);
+    printMql = null;
+  }
+
+  function armPrintCleanup() {
+    disarmPrintCleanup();
+    window.addEventListener('afterprint', onPrintCleanupSignal);
+    // afterprint が発火しないブラウザ向けの保険: 印刷メディア終了時、または印刷後の最初のユーザー操作で後始末
+    if (window.matchMedia) {
+      printMql = window.matchMedia('print');
+      if (printMql.addEventListener) printMql.addEventListener('change', onPrintCleanupSignal);
+    }
+    document.addEventListener('pointerdown', onPrintCleanupSignal, true);
+    document.addEventListener('keydown', onPrintCleanupSignal, true);
+  }
+
+  function onPrintCleanupSignal() {
+    if (isPrintMediaActive()) return; // プレビュー中は削除しない
+    disarmPrintCleanup();
+    removePrintArtifacts();
   }
 
   function printDriverDetail(tid) {
-    cleanupPrintSheet(); // 前回分（別ドライバー・キャンセル後の残り）が残らないよう必ず作り直す
+    // 前回の残りがあれば（プレビュー中でない場合のみ）片付けてから作り直す
+    if (!isPrintMediaActive()) {
+      disarmPrintCleanup();
+      removePrintArtifacts();
+    }
     try {
       var data = getDriverPrintData(tid);
       if (!data) return;
@@ -1210,12 +1243,11 @@
       document.head.appendChild(style);
       document.body.appendChild(buildPrintSheet(data));
       document.body.classList.add(PRINT_BODY_CLASS);
-      // 印刷完了・キャンセルのどちらでも afterprint が発火し、元の画面へ戻す
-      window.addEventListener('afterprint', onAfterPrint);
+      armPrintCleanup();
       window.print();
     } catch (e) {
-      window.removeEventListener('afterprint', onAfterPrint);
-      cleanupPrintSheet(); // 例外時も通常画面へ復帰
+      disarmPrintCleanup();
+      removePrintArtifacts(); // 例外時も通常画面へ復帰
       console.warn('print failed:', e && e.message);
     }
   }
