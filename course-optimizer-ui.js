@@ -76,6 +76,15 @@
     return '<span style="font-size:11px;padding:1px 6px;border-radius:4px;font-weight:500;' + style + '">' + esc(text) + '</span>';
   }
 
+  function constraintLine(c) {
+    // 制約未確認の提案を「実行可能」と断定しない。確認済みの場合も「入力データ上の制約違反なし」に留める
+    if (!c || c.constraintStatus === 'confirmed') {
+      return '<p class="text-xs text-emerald-600 mt-1">制約確認: 入力データ上の違反なし（車両区分・Cycle・着車/出発時間。稼働上限・所属は別途確認）</p>';
+    }
+    var items = (c.unconfirmed || []).map(function (u) { return esc(u.label); }).join('、');
+    return '<p class="text-xs text-amber-600 mt-1">⚠️ 制約未確認・要手動確認' + (items ? '：' + items : '') + '（実行可能とは断定できません）</p>';
+  }
+
   // ===== 描画（文字列を返す） =====
 
   function renderModeTabs(mode) {
@@ -135,6 +144,7 @@
       '</tbody></table>' +
       '<p class="text-xs text-ink-lighter mt-1">合計配送時間 ' + esc(fmtMin(c.totalDeliveryBeforeMinutes)) + ' → ' + esc(fmtMin(c.totalDeliveryAfterMinutes)) + '</p>' +
       twLine +
+      constraintLine(c) +
       (c.worsenWarning ? '<p class="text-xs text-amber-600 mt-1">⚠️ ' + esc(c.worsenWarning) + '</p>' : '') +
       (c.note ? '<p class="text-xs text-ink-lighter mt-1">' + esc(c.note) + '</p>' : '') +
       '</div>'
@@ -160,7 +170,7 @@
     var h = '<div class="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs mb-3">';
     h += '<p class="font-bold mb-1">能力ベース最適化（ドライバー配送能力 個/h に基づく）</p>';
     h += '<p>評価対象 <strong>' + esc(s.evaluableCount) + '</strong>名 / 能力データ不足で除外 <strong>' + esc(s.capabilityInsufficientCount) + '</strong>名 / 個別候補 <strong>' + esc(s.candidateCount) + '</strong>件 / 同時実行プラン <strong>' + esc(s.planActionCount) + '</strong>件（合計配送時間 ' + esc(fmtDelta(res.plan.totalImprovementMinutes)) + ' / 最終終了の最大短縮 ' + esc(fmtMin(res.plan.maxFinalFinishImprovementMinutes)) + '）</p>';
-    h += '<p class="text-ink-lighter mt-1">最低短縮時間 ' + esc(cfg.MIN_IMPROVEMENT_MINUTES) + '分（合計配送時間・最終終了時刻の両方がこの値以上短縮する提案のみ）。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持。能力値が無い場合は補完せず除外します。</p></div>';
+    h += '<p class="text-ink-lighter mt-1">採用条件: 合計配送時間が' + esc(cfg.MIN_IMPROVEMENT_MINUTES) + '分以上短縮・最終終了時刻が悪化しない・稼働上限を超えない・時間指定リスクが悪化しない。稼働上限・所属などデータが無い項目は「制約未確認・要手動確認」と表示します（要手動確認 候補 ' + esc(s.manualCheckCandidateCount) + '件 / プラン ' + esc(s.manualCheckPlanActionCount) + '件）。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持。能力値が無い場合は補完せず除外します。</p></div>';
     var plan = res.plan.actions;
     if (!res.candidates.length) {
       h += '<div class="text-center py-10"><p class="text-sm text-ink-lighter">現在のアサインから、条件を満たす入替・フォロー提案はありません。</p></div>';
@@ -196,8 +206,33 @@
       (multi ? '<br><span class="text-ink-lighter">' + areaLine(m.toExperience) + '</span>' : '') + '</div>' +
       '<div>経験値改善：<strong class="text-emerald-600">' + esc(fmtSigned(m.gainDays, '日')) + '</strong>' +
       (m.inexperiencedAfter ? '<br><span class="text-amber-600">⚠️ 変更後は未経験エリア</span>' : '') + '</div>' +
-      '</div></div>'
+      '</div>' + renderMemberTime(m) + '</div>'
     );
+  }
+
+  function renderMemberTime(m) {
+    var t = m.timeImpact;
+    var unk = m.unknownAreas && m.unknownAreas.length
+      ? '<p class="text-amber-600 mt-1">データ不足エリア（未経験とは扱いません）: ' + esc(m.unknownAreas.join('、')) + '</p>' : '';
+    if (!t || !t.evaluable) {
+      return unk + '<p class="text-ink-lighter mt-1">終了予測（能力ベース・参考）: 算出不可（配送能力データなし）</p>';
+    }
+    var worse = t.afterEndMinutes > t.beforeEndMinutes;
+    return unk + '<p class="mt-1 ' + (worse ? 'text-amber-600' : 'text-ink-lighter') + '">' + (worse ? '⚠️ ' : '') +
+      '終了予測（能力ベース・参考）: ' + esc(fmtTime(t.beforeEnd)) + ' → ' + esc(fmtTime(t.afterEnd)) + '（' + esc(fmtDelta(t.endDeltaMinutes)) + '）' +
+      (worse ? ' 経験値は改善しますが、能力ベースの終了予測は悪化します' : '') + '</p>';
+  }
+
+  function renderDriverTable(list) {
+    if (!list || !list.length) return '';
+    return '<details class="mt-3 text-xs"><summary class="cursor-pointer font-bold">ドライバー別 得意エリアと推奨コース（' + list.length + '名）</summary>' +
+      '<table class="w-full mt-1"><thead><tr class="text-left text-ink-lighter"><th class="pr-3 font-normal">ドライバー</th><th class="pr-3 font-normal">得意エリア（経験日数上位）</th><th class="pr-3 font-normal">現在のコース</th><th class="font-normal">推奨コース</th></tr></thead><tbody>' +
+      list.map(function (d) {
+        var top = (d.topAreas || []).map(function (a) { return esc(a.label) + ' ' + esc(fmtDays(a.days)); }).join(' / ') || '経験データなし';
+        return '<tr class="border-t border-border"><td class="py-1 pr-3">' + esc(d.driverName) + '</td><td class="py-1 pr-3">' + top + '</td>' +
+          '<td class="py-1 pr-3 font-mono">' + esc((d.currentRoutes || []).join('+')) + '（' + esc(d.currentArea) + ' ' + esc(fmtDays(d.currentWeightedDays)) + '）</td>' +
+          '<td class="py-1 font-mono">' + (d.changed ? esc((d.recommendedRoutes || []).join('+')) + '（' + esc(d.recommendedArea) + ' ' + esc(fmtDays(d.recommendedWeightedDays)) + '）' : '現状維持') + '</td></tr>';
+      }).join('') + '</tbody></table></details>';
   }
 
   function renderArea(res) {
@@ -236,12 +271,17 @@
           (p.kind === 'swap' ? badge('2名の入替', 'background:#EDE9FE;color:#5B21B6;') : badge(p.driverCount + '名の再配置（全コースで1プラン）', 'background:#FEF3C7;color:#92400E;')) +
           '<span class="text-xs text-emerald-600 font-medium">経験値合計 ' + esc(fmtSigned(p.totalGainDays, '日')) + '</span></div>' +
           p.members.map(renderAreaMember).join('') +
+          (p.timeImpact && p.timeImpact.evaluable
+            ? '<p class="text-xs mt-1 ' + (p.timeImpact.worsened ? 'text-amber-600' : 'text-ink-lighter') + '">プラン全体（能力ベース・参考）: 合計配送時間 ' + esc(fmtMin(p.timeImpact.totalDeliveryBeforeMinutes)) + ' → ' + esc(fmtMin(p.timeImpact.totalDeliveryAfterMinutes)) + ' / 最終終了 ' + esc(fmtTime(p.timeImpact.finalEndBefore)) + ' → ' + esc(fmtTime(p.timeImpact.finalEndAfter)) + (p.timeImpact.worsened ? ' ⚠️ 経験値は改善しますが、能力ベースの終了予測は悪化します' : '') + '</p>'
+            : '<p class="text-xs text-ink-lighter mt-1">プラン全体の終了予測: 算出不可（配送能力データなし）</p>') +
+          constraintLine(p) +
           (p.members.some(function (m) { return isNum(m.gainDays) && m.gainDays < 0; })
             ? '<p class="text-xs text-amber-600 mt-1">⚠️ このプランには経験値が下がるコースが含まれます（全体では改善。再配置は一括で検討してください）</p>' : '') +
           '</div>'
         );
       }).join('');
     }
+    h += renderDriverTable(res.driverTable);
     h += renderExcluded(res.excluded, '最適化対象外のドライバー');
     return h;
   }
@@ -305,7 +345,50 @@
     return '';
   }
 
-  function buildDriverRef(rawName, env) {
+  /**
+   * 当日の点呼スケジュール（Amazon Schedule）から、ドライバー別の実データを索引化する。
+   * 取得できない項目は null のまま渡す（推測で補完しない → core が「制約未確認・要手動確認」にする）。
+   */
+  var KNOWN_TOKENS = ['maru', 'hachi', 'b1', 'b2', 'bike', 'c1', 'c3'];
+  function vehicleFromSchedule(entry, token) {
+    // 明示された車種ヒントを優先。無ければ、車種が確定できるシフト記号のみ（b1/b2 等は推測しない）
+    if (entry.vehicleHint === 'bike') return 'Biker';
+    if (entry.vehicleHint === 'standard') return 'Standard';
+    if (token === 'bike') return 'Biker';
+    if (['maru', 'hachi', 'c1', 'c3'].indexOf(token) >= 0) return 'Standard';
+    return null;
+  }
+  function arrivalFromSchedule(entry, env) {
+    if (typeof entry.arrivalMinutes === 'number' && isFinite(entry.arrivalMinutes)) return entry.arrivalMinutes;
+    var m = String(entry.arrivalTime || '').match(/^(\d{1,2}):(\d{2})/);
+    if (m) return Number(m[1]) * 60 + Number(m[2]);
+    var master = env.shiftMaster && entry.shiftCode ? env.shiftMaster[entry.shiftCode] : null; // シフトマスタ（着車時間）
+    return master && typeof master.minutes === 'number' && isFinite(master.minutes) ? master.minutes : null;
+  }
+  function buildScheduleIndex(env) {
+    var idx = { byKey: {}, byTid: {}, available: false };
+    if (env.scheduleError || !env.tenkoSchedule || !env.tenkoSchedule.length) return idx;
+    idx.available = true;
+    var tidMap = env.transportIDs || {};
+    env.tenkoSchedule.forEach(function (e) {
+      var name = String((e && e.name) || '').trim();
+      if (!name) return;
+      var key = env.resolveDriverKey ? env.resolveDriverKey(name) : name;
+      var token = env.normalizeShiftToken ? env.normalizeShiftToken(e.shiftCode || '') : '';
+      var known = KNOWN_TOKENS.indexOf(token) >= 0;
+      var info = {
+        vehicleClass: vehicleFromSchedule(e, token),
+        cycles: known && env.cyclesForToken ? env.cyclesForToken(token) : null,
+        arrivalMinutes: arrivalFromSchedule(e, env),
+      };
+      idx.byKey[key] = info;
+      var tid = e.transportId || tidMap[key] || '';
+      if (tid) idx.byTid[String(tid).trim().toUpperCase()] = info;
+    });
+    return idx;
+  }
+
+  function buildDriverRef(rawName, env, sched) {
     var key = env.resolveDriverKey ? env.resolveDriverKey(rawName) : rawName;
     var rec = env.findDriver ? env.findDriver(key) : null;
     var canon = rec ? canonicalDriverKey(rec, env.driverDB) || key : key;
@@ -313,6 +396,8 @@
     var tid = tidMap[canon] || tidMap[key] || '';
     if (!tid && env.resolveTransportId) tid = env.resolveTransportId(canon, tidMap, env.resolveDriverKey) || '';
     var driverId = rec && rec.driverId !== undefined && rec.driverId !== null && rec.driverId !== '' ? rec.driverId : rec ? 'key:' + canon : null;
+    var info = (sched && ((tid && sched.byTid[String(tid).trim().toUpperCase()]) || sched.byKey[canon] || sched.byKey[key])) || null;
+    var dept = env.driverDepartments ? env.driverDepartments[canon] || env.driverDepartments[key] || '' : '';
     return {
       name: canon,
       displayName: Core.cleanDisplayName(canon),
@@ -320,11 +405,18 @@
       transportId: tid,
       // 補完しない: 取得できなければそのまま渡し、core 側で「能力データ不足」として扱う
       capability: rec ? rec.packagesPerHour : null,
+      // 制約用の実データ（無ければ null/空 → 「制約未確認・要手動確認」）
+      affiliation: dept ? String(dept).trim() : '',
+      vehicleClass: info ? info.vehicleClass : null,
+      cycles: info ? info.cycles : null,
+      arrivalMinutes: info ? info.arrivalMinutes : null,
+      dutyLimitEndMinutes: null, // 個別の稼働上限を持つデータが現行システムに無いため常に未確認
     };
   }
 
   function buildInput(env) {
     var routes = [];
+    var sched = buildScheduleIndex(env);
     (env.assignmentData || []).forEach(function (row) {
       if (!row || !row.routeCode || !row.driverName) return;
       var addrs = env.cycleData && env.cycleData[row.routeCode];
@@ -349,7 +441,7 @@
         stops: details.length || row.allDestinations,
         areas: areas,
         timeWindows: windows,
-        driver: buildDriverRef(row.driverName, env),
+        driver: buildDriverRef(row.driverName, env, sched),
       });
     });
     return { routes: routes, experienceDb: env.experienceDb || null };
@@ -372,6 +464,12 @@
       findDriver: typeof findDriver === 'function' ? findDriver : null,
       calcTravelTimes: typeof calcTravelTimes === 'function' ? calcTravelTimes : null,
       parseTimeWindow: typeof twParseTimeWindow === 'function' ? twParseTimeWindow : null,
+      tenkoSchedule: typeof tenkoSchedule !== 'undefined' ? tenkoSchedule : undefined,
+      driverDepartments: typeof driverDepartments !== 'undefined' ? driverDepartments : undefined,
+      shiftMaster: typeof SHIFT_MASTER !== 'undefined' ? SHIFT_MASTER : undefined,
+      scheduleError: AS && AS.getState && AS.getState() ? AS.getState().scheduleLoadError || '' : '',
+      normalizeShiftToken: ASC && ASC.normalizeAssignShiftToken,
+      cyclesForToken: ASC && ASC.isShiftEligibleForCycle ? function (t) { return [1, 2, 3].filter(function (c) { return ASC.isShiftEligibleForCycle(t, c); }); } : null,
       resolveTransportId: ASC && ASC.resolveTransportIdForName,
       extractAreaLabels: ASC && ASC.extractAreaLabelsFromAddresses,
       experienceDb: AS && AS.getExperienceDb ? AS.getExperienceDb() : null,
@@ -435,7 +533,7 @@
     run: run,
     setMode: setMode,
     // テスト用
-    _render: { renderAll: renderAll, renderCapability: renderCapability, renderArea: renderArea, renderCompare: renderCompare, renderBody: renderBody },
+    _render: { renderCandidate: renderCandidate, renderAll: renderAll, renderCapability: renderCapability, renderArea: renderArea, renderCompare: renderCompare, renderBody: renderBody },
     _buildInput: buildInput,
     _computeAll: computeAll,
   };

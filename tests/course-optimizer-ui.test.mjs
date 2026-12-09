@@ -173,6 +173,18 @@ const evil = Core.buildCapabilityPlan({
 });
 ok(UI._render.renderCapability(evil).indexOf('<img') < 0, '氏名の HTML はエスケープされる');
 
+// 6b. 制約未確認の表示（実データが無い項目は推測せず「制約未確認・要手動確認」。実行可能と断定しない）
+(function constraintRendering() {
+  const R = UI._render;
+  const cand = { type: 'swap', totalImprovementMinutes: 10, finalFinishImprovementMinutes: 5, finalFinishBefore: '14:00', finalFinishAfter: '13:55', sides: [], inPlan: true, constraintStatus: 'manual_check', unconfirmed: [{ code: 'duty_limit', label: '稼働上限' }, { code: 'affiliation', label: '配送パートナー所属' }] };
+  const h1 = R.renderCandidate(cand, 0, { prefix: 'プラン', showPlanFlag: false });
+  ok(h1.indexOf('制約未確認・要手動確認') >= 0 && h1.indexOf('稼働上限') >= 0, '未確認項目を明示');
+  ok(h1.indexOf('実行可能とは断定できません') >= 0, '実行可能と断定しない');
+  const h2 = R.renderCandidate(Object.assign({}, cand, { constraintStatus: 'confirmed', unconfirmed: [] }), 0, { prefix: 'プラン', showPlanFlag: false });
+  ok(h2.indexOf('制約未確認') < 0 && h2.indexOf('違反なし') >= 0, '確認済みは違反なしと表示');
+  ok(!/NaN|undefined|null/.test(h1 + h2), '描画に NaN/undefined/null なし');
+})();
+
 // 7. 事前条件: アサイン未取込ならアラートして終了（既存挙動の維持）
 globalThis.assignmentData = [];
 UI.run();

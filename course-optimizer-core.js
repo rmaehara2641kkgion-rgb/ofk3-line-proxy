@@ -66,6 +66,18 @@
     no_experience_data: '経験値データ未登録',
     no_area_info: 'エリア情報なし',
     single_unit_group: '同条件の入替相手なし',
+    identity_conflict: 'ドライバー識別が不整合（ID / TransportID が食い違う）',
+    area_data_insufficient: 'エリア経験データ不足（対象エリアが経験DBに存在しない）',
+  });
+
+  /** 制約の種別ラベル（要手動確認の表示に使う） */
+  var CONSTRAINT_LABELS = Object.freeze({
+    vehicle: '車両区分（Standard/Bike）',
+    cycle: 'Cycle',
+    arrival: '着車・出発時間',
+    duty_limit: '稼働上限',
+    affiliation: '配送パートナー所属',
+    time_window: '時間指定リスク',
   });
 
   // ===== 数値・時刻・氏名ユーティリティ =====
@@ -140,10 +152,9 @@
     var s = cleanDisplayName(name);
     if (typeof s.normalize === 'function') s = s.normalize('NFKC');
     s = s.toLowerCase();
-    var tokens = s.split(' ').filter(Boolean);
-    // 姓名の並び順違い（"和香 安田" と "安田 和香"）を同一人物として扱う（2語のときのみ）
-    if (tokens.length === 2) tokens.sort();
-    return tokens.join('');
+    // 姓名反転（"和香 安田" と "安田 和香"）は別人の可能性があるため、氏名だけでは統合しない。
+    // 同一人物の別表記はドライバーID / TransportID で結び付ける（呼び出し側が同一記録に同じIDを付与する）。
+    return s.split(' ').filter(Boolean).join('');
   }
 
   /** 同一人物の識別。ドライバーID → TransportID → 正規化氏名 の優先順 */
@@ -305,6 +316,104 @@
   // ===== ユニット化（ドライバー単位でコースをまとめる） =====
 
   /**
+   * 同一TransportIDに複数の識別キー、または同一ドライバーIDに複数のTransportIDが対応する場合は、
+   * 別人の誤統合・同一人物の分裂の可能性があるため、該当ドライバーを最適化から除外する（要確認）。
+   */
+  function detectIdentityConflicts(routes) {
+    var tidToKeys = {};
+    var idToTids = {};
+    (routes || []).forEach(function (r) {
+      if (!r || !r.driver) return;
+      var key = driverIdentityKey(r.driver);
+      var tid = r.driver.transportId ? String(r.driver.transportId).trim().toUpperCase() : '';
+      var id = r.driver.driverId !== null && r.driver.driverId !== undefined ? String(r.driver.driverId).trim() : '';
+      if (tid && key) {
+        tidToKeys[tid] = tidToKeys[tid] || {};
+        tidToKeys[tid][key] = true;
+      }
+      if (id && tid) {
+        idToTids[id] = idToTids[id] || {};
+        idToTids[id][tid] = true;
+      }
+    });
+    var bad = {};
+    Object.keys(tidToKeys).forEach(function (tid) {
+      var keys = Object.keys(tidToKeys[tid]);
+      if (keys.length > 1) keys.forEach(function (k) { bad[k] = true; });
+    });
+    Object.keys(idToTids).forEach(function (id) {
+      if (Object.keys(idToTids[id]).length > 1) bad['id:' + id] = true;
+    });
+    return bad;
+  }
+
+  // ===== 制約チェック（実データがある項目のみ判定。無い項目は「未確認」として返す） =====
+
+  function cycleNumberOf(cycleKey) {
+    if (cycleKey === 'DCX') return 1;
+    if (cycleKey === 'DMX') return 2;
+    return null;
+  }
+
+  function hasNum(v) {
+    return typeof v === 'number' && isFinite(v);
+  }
+
+  /**
+   * ドライバーが対象ユニット（コース）を担当する場合の制約。
+   * violations: データで違反が確定したもの（提案しない） / unknowns: 判定に必要なデータが無い（要手動確認）
+   * newEndMinutes: 担当後の終了予測（稼働上限の判定用。算出不可は null）
+   */
+  function checkDriverMove(driver, target, newEndMinutes) {
+    var v = [];
+    var u = [];
+    var d = driver || {};
+    if (d.vehicleClass !== 'Biker' && d.vehicleClass !== 'Standard') u.push('vehicle');
+    else if (d.vehicleClass !== target.vehicleClass) v.push('vehicle');
+    var cn = cycleNumberOf(target.cycleKey);
+    if (cn === null || !Array.isArray(d.cycles)) u.push('cycle');
+    else if (d.cycles.indexOf(cn) < 0) v.push('cycle');
+    if (!hasNum(d.arrivalMinutes) || target.departure === null) u.push('arrival');
+    else if (d.arrivalMinutes > target.departure) v.push('arrival');
+    if (!hasNum(d.dutyLimitEndMinutes)) u.push('duty_limit');
+    else if (!hasNum(newEndMinutes)) u.push('duty_limit');
+    else if (newEndMinutes > d.dutyLimitEndMinutes) v.push('duty_limit');
+    return { violations: v, unknowns: u };
+  }
+
+  /** 入替・再配置に関わる全員の所属が判明し、かつ同一なら確認済み。それ以外は要手動確認（所属間ルールが未定義のため断定しない） */
+  function checkAffiliation(drivers) {
+    var set = {};
+    var missing = false;
+    drivers.forEach(function (d) {
+      var a = d && d.affiliation ? String(d.affiliation).trim() : '';
+      if (!a) missing = true;
+      else set[a] = true;
+    });
+    return missing || Object.keys(set).length !== 1 ? ['affiliation'] : [];
+  }
+
+  function uniqueCodes(list) {
+    var seen = {};
+    return list.filter(function (c) {
+      if (seen[c]) return false;
+      seen[c] = true;
+      return true;
+    });
+  }
+
+  function toUnconfirmed(codes) {
+    return uniqueCodes(codes).map(function (c) {
+      return { code: c, label: CONSTRAINT_LABELS[c] || c };
+    });
+  }
+
+  /** 時間指定リスクの悪化判定用スカラー（遅延見込みを要注意より重くする） */
+  function twScore(r) {
+    return r.late * 1000 + r.caution;
+  }
+
+  /**
    * routes[]: {routeCode, serviceType, totalDeliveries, allDestinations, departure, travelOutbound,
    *            travelReturn, stops, areas:[{label,count}], timeWindows, driver:{name,driverId,transportId,capability}}
    * 同一ドライバー(識別キー)のコースを1ユニットにまとめる。Biker は1人2コース等を維持する。
@@ -327,8 +436,10 @@
       byKey[key].routes.push(r);
     });
     order.sort();
+    var conflicts = detectIdentityConflicts(routes);
     var units = order.map(function (k) {
       var u = byKey[k];
+      u.identityConflict = !!conflicts[k];
       u.routes.sort(function (a, b) {
         return String(a.routeCode).localeCompare(String(b.routeCode));
       });
@@ -403,6 +514,7 @@
     var eligible = [];
 
     units.forEach(function (u) {
+      if (u.identityConflict) return excluded.push(excludedEntry(u, 'identity_conflict'));
       if (u.vehicleClass === 'mixed') return excluded.push(excludedEntry(u, 'class_mixed'));
       if (u.vehicleClass !== 'Biker' && u.vehicleClass !== 'Standard') return excluded.push(excludedEntry(u, 'class_unsupported'));
       if (u.cycleMixed && cfg.REQUIRE_SAME_CYCLE) return excluded.push(excludedEntry(u, 'cycle_mixed'));
@@ -419,7 +531,7 @@
       eligible.push(u);
     });
 
-    var rejected = { vehicle_or_slot: 0, below_threshold: 0, final_finish_not_improved: 0, time_window_worse: 0 };
+    var rejected = { vehicle_or_slot: 0, below_threshold: 0, final_finish_worse: 0, time_window_worse: 0, constraint_violation: 0 };
     var candidates = [];
 
     for (var i = 0; i < eligible.length; i++) {
@@ -441,23 +553,35 @@
         var finalBefore = Math.max(A.before.endMinutes, B.before.endMinutes);
         var finalAfter = Math.max(aOnB.endMinutes, bOnA.endMinutes);
         var finalImp = round(finalBefore) - round(finalAfter);
-        // 双方の合計配送時間と最終終了時刻の両方が最低短縮時間以上であること
-        // （片方だけ短縮して、もう片方が新たな最終終了者になる入替を排除する）
+        // 採否条件（原則）:
+        //  1) 合計配送時間が設定値以上改善  2) 最終終了時刻が悪化しない
+        //  3) 個別ドライバーの稼働上限を超えない  4) 時間指定リスクが悪化しない
+        // 判定に必要なデータが無い項目は却下せず「要手動確認」として提案に付記する。
         if (total < cfg.MIN_IMPROVEMENT_MINUTES) {
           rejected.below_threshold++;
           continue;
         }
-        if (finalImp < cfg.MIN_IMPROVEMENT_MINUTES) {
-          rejected.final_finish_not_improved++;
+        if (finalImp < 0) {
+          rejected.final_finish_worse++;
           continue;
         }
         var twA = unitTimeWindowRisk(B.routes, A.cap.value, cfg); // AがBのコースを担当
         var twB = unitTimeWindowRisk(A.routes, B.cap.value, cfg);
+        var twEval = twA.evaluable && twB.evaluable && A.twBefore.evaluable && B.twBefore.evaluable;
         var lateBefore = A.twBefore.late + B.twBefore.late;
-        if (twA.evaluable && twB.evaluable && twA.late + twB.late > lateBefore) {
+        var cautionBefore = A.twBefore.caution + B.twBefore.caution;
+        if (twEval && twScore({ late: twA.late + twB.late, caution: twA.caution + twB.caution }) > twScore({ late: lateBefore, caution: cautionBefore })) {
           rejected.time_window_worse++;
           continue;
         }
+        var chA = checkDriverMove(A.driver, B, aOnB.endMinutes);
+        var chB = checkDriverMove(B.driver, A, bOnA.endMinutes);
+        if (chA.violations.length || chB.violations.length) {
+          rejected.constraint_violation++;
+          continue;
+        }
+        var unknownCodes = chA.unknowns.concat(chB.unknowns, checkAffiliation([A.driver, B.driver]));
+        if (!twEval && (A.twBefore.windows || B.twBefore.windows)) unknownCodes.push('time_window');
         candidates.push({
           type: 'swap',
           totalImprovementMinutes: total,
@@ -471,13 +595,15 @@
             makeSwapSide(B, A, bOnA),
           ],
           timeWindowRisk: {
-            before: { late: lateBefore, caution: A.twBefore.caution + B.twBefore.caution },
+            before: { late: lateBefore, caution: cautionBefore },
             after: {
-              evaluable: twA.evaluable && twB.evaluable,
+              evaluable: twEval,
               late: twA.late + twB.late,
               caution: twA.caution + twB.caution,
             },
           },
+          unconfirmed: toUnconfirmed(unknownCodes),
+          constraintStatus: unknownCodes.length ? 'manual_check' : 'confirmed',
           worsenWarning:
             Math.max(worsenA, worsenB) >= cfg.WORSEN_WARNING_MINUTES
               ? '一方のコースの終了予測が' + cfg.WORSEN_WARNING_MINUTES + '分以上遅くなります（最終終了時刻は短縮）'
@@ -548,6 +674,12 @@
         excludedCount: excluded.length,
         candidateCount: candidates.length,
         planActionCount: plan.length,
+        manualCheckCandidateCount: candidates.filter(function (c) {
+          return c.constraintStatus === 'manual_check';
+        }).length,
+        manualCheckPlanActionCount: plan.filter(function (c) {
+          return c.constraintStatus === 'manual_check';
+        }).length,
       },
     };
   }
@@ -612,14 +744,34 @@
         var finalBefore = Math.max(H.before.endMinutes, L.before.endMinutes);
         var finalAfter = Math.max(hAfter.endMinutes, lAfter.endMinutes);
         var imp = round(finalBefore) - round(finalAfter);
-        if (imp < cfg.MIN_IMPROVEMENT_MINUTES) {
+        var totalDelta = round(H.before.deliveryMinutes + L.before.deliveryMinutes) - round(hAfter.deliveryMinutes + lAfter.deliveryMinutes);
+        // スワップと同じ原則: 合計配送時間が設定値以上改善・最終終了が悪化しない・稼働上限・時間指定
+        if (totalDelta < cfg.MIN_IMPROVEMENT_MINUTES) {
           rejected.below_threshold++;
           return;
         }
+        if (imp < 0) {
+          rejected.final_finish_worse++;
+          return;
+        }
+        var chH = checkDriverMove(H.driver, H, hAfter.endMinutes);
+        var chL = checkDriverMove(L.driver, L, lAfter.endMinutes);
+        // 担当コースは変わらないため、車両区分・Cycle・着車の確認は不要（稼働上限のみ判定対象）
+        if (chH.violations.indexOf('duty_limit') >= 0 || chL.violations.indexOf('duty_limit') >= 0) {
+          rejected.constraint_violation++;
+          return;
+        }
+        var followUnknown = chH.unknowns.concat(chL.unknowns).filter(function (c) {
+          return c === 'duty_limit';
+        });
+        followUnknown = followUnknown.concat(checkAffiliation([H.driver, L.driver]));
+        if (H.twBefore.windows || L.twBefore.windows) followUnknown.push('time_window'); // 荷物の一部移動後の時間指定は算出できない
         out.push({
           type: 'follow',
-          totalImprovementMinutes: round(H.before.deliveryMinutes + L.before.deliveryMinutes) - round(hAfter.deliveryMinutes + lAfter.deliveryMinutes),
+          totalImprovementMinutes: totalDelta,
           finalFinishImprovementMinutes: imp,
+          unconfirmed: toUnconfirmed(followUnknown),
+          constraintStatus: followUnknown.length ? 'manual_check' : 'confirmed',
           finalFinishBefore: formatHM(finalBefore),
           finalFinishAfter: formatHM(finalAfter),
           totalDeliveryBeforeMinutes: round(H.before.deliveryMinutes + L.before.deliveryMinutes),
@@ -736,6 +888,58 @@
         .sort(function (a, b) {
           return b.weight - a.weight || (a.key < b.key ? -1 : 1);
         }),
+    };
+  }
+
+  /** 経験DB全体に存在するエリア名（正規化）の索引。DBに無いエリアは「経験データ不足」であり「未経験」ではない */
+  function buildAreaIndex(expDb) {
+    var names = {};
+    var by = (expDb && expDb.byTransportId) || {};
+    Object.keys(by).forEach(function (tid) {
+      var areas = (by[tid] && by[tid].areas) || {};
+      Object.keys(areas).forEach(function (k) {
+        var n = normalizeAreaToken((areas[k] && areas[k].area) || k);
+        if (n) names[n] = true;
+      });
+    });
+    return Object.keys(names);
+  }
+
+  function areaKnownInDb(index, label) {
+    var t = normalizeAreaToken(label);
+    if (!t) return false;
+    for (var i = 0; i < index.length; i++) {
+      if (index[i] === t || index[i].indexOf(t) >= 0 || t.indexOf(index[i]) >= 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * ユニットのエリア構成から、経験DBに存在しないエリアを除いて重みを再正規化する。
+   * 経験DBで評価できるエリアの割合が50%未満なら、そのコースは評価しない（データ不足）。
+   */
+  function prepareUnitAreas(unit, areaIndex) {
+    var all = unitAreas(unit);
+    var known = all.list.filter(function (a) {
+      return areaKnownInDb(areaIndex, a.label);
+    });
+    var unknown = all.list.filter(function (a) {
+      return !areaKnownInDb(areaIndex, a.label);
+    });
+    var knownShare = known.reduce(function (s, a) { return s + a.weight; }, 0);
+    if (!known.length || knownShare < 0.5) {
+      return { insufficient: !!all.list.length, areas: { total: 0, list: [] }, unknownAreas: unknown.map(function (a) { return a.label; }) };
+    }
+    var total = known.reduce(function (s, a) { return s + a.count; }, 0);
+    return {
+      insufficient: false,
+      areas: {
+        total: total,
+        list: known.map(function (a) {
+          return { label: a.label, key: a.key, count: a.count, weight: a.count / total };
+        }),
+      },
+      unknownAreas: unknown.map(function (a) { return a.label; }),
     };
   }
 
@@ -856,12 +1060,17 @@
     var eligible = [];
     var BIG = 1e7; // 禁止辺のコスト（実スコア合計より十分大きく、浮動小数の精度を保てる大きさ）
 
+    var areaIndex = buildAreaIndex(expDb);
     units.forEach(function (u) {
+      if (u.identityConflict) return excluded.push(excludedEntry(u, 'identity_conflict'));
       if (u.vehicleClass === 'mixed') return excluded.push(excludedEntry(u, 'class_mixed'));
       if (u.vehicleClass !== 'Biker' && u.vehicleClass !== 'Standard') return excluded.push(excludedEntry(u, 'class_unsupported'));
       if (u.cycleMixed && cfg.REQUIRE_SAME_CYCLE) return excluded.push(excludedEntry(u, 'cycle_mixed'));
-      u.areas = unitAreas(u);
-      if (!u.areas.list.length) return excluded.push(excludedEntry(u, 'no_area_info'));
+      var prep = prepareUnitAreas(u, areaIndex);
+      u.areas = prep.areas;
+      u.unknownAreas = prep.unknownAreas;
+      if (!unitAreas(u).list.length) return excluded.push(excludedEntry(u, 'no_area_info'));
+      if (prep.insufficient) return excluded.push(excludedEntry(u, 'area_data_insufficient'));
       u.current = evaluateExperience(u.driver, u.areas, expDb, cfg);
       if (u.current.status === 'no_data') return excluded.push(excludedEntry(u, 'no_experience_data'));
       eligible.push(u);
@@ -929,7 +1138,7 @@
             gain += ev[di][assign[di]].weightedDays - ev[di][di].weightedDays;
           });
           if (gain < cfg.AREA_MIN_GAIN_DAYS) continue;
-          plans.push(makeAreaPlan(cycle, assign, members, ev, gain));
+          plans.push(makeAreaPlan(cycle, assign, members, ev, gain, cfg));
         }
       });
 
@@ -952,30 +1161,92 @@
     });
 
     var summary = buildAreaSummary(units, eligible, excluded, plans, newDriverOfUnit, expDb, cfg);
+    summary.manualCheckPlanCount = plans.filter(function (p) {
+      return p.constraintStatus === 'manual_check';
+    }).length;
+    summary.timeWorsenedPlanCount = plans.filter(function (p) {
+      return p.timeImpact.evaluable && p.timeImpact.worsened;
+    }).length;
+    summary.timeUnevaluablePlanCount = plans.filter(function (p) {
+      return !p.timeImpact.evaluable;
+    }).length;
     return {
       mode: 'area',
       config: cfg,
       plans: plans,
       excluded: excluded,
       assignment: newDriverOfUnit,
+      driverTable: buildDriverTable(eligible, newDriverOfUnit, expDb, cfg),
       summary: summary,
     };
+  }
+
+  /**
+   * ドライバーごとの得意エリア（経験日数の上位）と、現在 / 推奨のコース・経験値。
+   * 推奨が現在と同じ場合は「現状維持」。
+   */
+  function buildDriverTable(eligible, newDriverOfUnit, expDb, cfg) {
+    var courseOfDriver = {};
+    Object.keys(newDriverOfUnit).forEach(function (courseKey) {
+      courseOfDriver[newDriverOfUnit[courseKey]] = courseKey;
+    });
+    var byKey = {};
+    eligible.forEach(function (u) {
+      byKey[u.key] = u;
+    });
+    return eligible
+      .map(function (u) {
+        var entry = lookupEntry(expDb, u.driver);
+        var top = Object.keys((entry && entry.areas) || {})
+          .map(function (k) {
+            var r = entry.areas[k];
+            return { label: r.area || k, days: Math.max(0, finiteOrNull(r.experienceDays) || 0) };
+          })
+          .filter(function (a) {
+            return a.days > 0;
+          })
+          .sort(function (a, b) {
+            return b.days - a.days || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
+          })
+          .slice(0, 3);
+        var recKey = courseOfDriver[u.key] || u.key;
+        var rec = byKey[recKey];
+        var evRec = recKey === u.key ? u.current : evaluateExperience(u.driver, rec.areas, expDb, cfg);
+        return {
+          driverName: u.driverName,
+          driverKey: u.key,
+          topAreas: top,
+          currentRoutes: u.routeCodes,
+          currentArea: u.areas.list[0].label,
+          currentWeightedDays: round1(u.current.weightedDays),
+          recommendedRoutes: rec.routeCodes,
+          recommendedArea: rec.areas.list[0].label,
+          recommendedWeightedDays: round1(evRec.weightedDays),
+          changed: recKey !== u.key,
+        };
+      })
+      .sort(function (a, b) {
+        return a.currentRoutes[0] < b.currentRoutes[0] ? -1 : a.currentRoutes[0] > b.currentRoutes[0] ? 1 : 0;
+      });
   }
 
   function edgeFeasible(driverUnit, targetUnit, evNew, evCur, cfg) {
     if (!pairCompatible(driverUnit, targetUnit, cfg)) return false;
     if (evNew.status === 'no_data') return false;
     if (cfg.FORBID_NEW_INEXPERIENCE && evCur.weightedDays > 0 && evNew.weightedDays === 0) return false;
-    // 時間指定: 能力が両方取得でき評価可能なら、遅延見込みが増える割当は禁止（必達条件）
+    // 実データで違反が確定する制約（車両区分・Cycle・着車/出発・稼働上限）は禁止。データ不足は禁止せず後段で「要手動確認」とする
+    var m = driverUnit.cap.ok ? modelRoutes(targetUnit.routes, driverUnit.cap.value, cfg) : null;
+    if (checkDriverMove(driverUnit.driver, targetUnit, m ? m.endMinutes : null).violations.length) return false;
+    // 時間指定: 能力が両方取得でき評価可能なら、リスク（遅延見込み・要注意）が悪化する割当は禁止
     if (driverUnit.cap.ok && targetUnit.cap.ok) {
       var now = unitTimeWindowRisk(targetUnit.routes, targetUnit.cap.value, cfg);
       var nxt = unitTimeWindowRisk(targetUnit.routes, driverUnit.cap.value, cfg);
-      if (now.evaluable && nxt.evaluable && nxt.late > now.late) return false;
+      if (now.evaluable && nxt.evaluable && twScore(nxt) > twScore(now)) return false;
     }
     return true;
   }
 
-  function makeAreaPlan(cycle, assign, members, ev, gain) {
+  function makeAreaPlan(cycle, assign, members, ev, gain, cfgRef) {
     // cycle: ドライバー(=現ユニット)インデックスの巡回。ドライバーdiはユニットassign[di]へ移る
     var rows = cycle.map(function (di) {
       var ti = assign[di];
@@ -1002,6 +1273,16 @@
         toPrimaryDays: toP ? toP.days : 0,
         gainDays: round1(to.weightedDays - from.weightedDays),
         inexperiencedAfter: to.status === 'inexperienced',
+        unknownAreas: target.unknownAreas || [],
+        timeImpact: memberTimeImpact(target, members[ti], members[di], cfgRef),
+        unconfirmedCodes: checkDriverMove(
+          members[di].driver,
+          target,
+          (function () {
+            var mm = members[di].cap.ok ? modelRoutes(target.routes, members[di].cap.value, cfgRef) : null;
+            return mm ? mm.endMinutes : null;
+          })()
+        ).unknowns,
       };
     });
     rows.sort(function (a, b) {
@@ -1011,12 +1292,82 @@
     rows.forEach(function (r) {
       routeCodes = routeCodes.concat(r.routeCodes);
     });
+    var unknownCodes = checkAffiliation(
+      cycle.map(function (di) {
+        return members[di].driver;
+      })
+    );
+    rows.forEach(function (r) {
+      unknownCodes = unknownCodes.concat(r.unconfirmedCodes);
+      if (r.timeImpact.windowsUnconfirmed) unknownCodes.push('time_window');
+      delete r.unconfirmedCodes;
+    });
     return {
       kind: cycle.length === 2 ? 'swap' : 'rotation',
       driverCount: cycle.length,
       members: rows,
       routeCodes: routeCodes,
       totalGainDays: round1(gain),
+      timeImpact: planTimeImpact(rows),
+      unconfirmed: toUnconfirmed(unknownCodes),
+      constraintStatus: unknownCodes.length ? 'manual_check' : 'confirmed',
+    };
+  }
+
+  /**
+   * 経験値の改善とは独立に、ドライバー全体の配送能力で見た終了予測の変化（参考）。
+   * 経験日数による時間短縮は見込まない。能力が取れない場合は算出不可（evaluable=false）。
+   */
+  function memberTimeImpact(target, curUnit, newUnit, cfg) {
+    var tw = target.routes.some(function (r) {
+      return r.timeWindows && r.timeWindows.length;
+    });
+    if (!curUnit.cap.ok || !newUnit.cap.ok) return { evaluable: false, windowsUnconfirmed: false };
+    var before = modelRoutes(target.routes, curUnit.cap.value, cfg);
+    var after = modelRoutes(target.routes, newUnit.cap.value, cfg);
+    if (!before || !after) return { evaluable: false, windowsUnconfirmed: false };
+    var rb = unitTimeWindowRisk(target.routes, curUnit.cap.value, cfg);
+    var ra = unitTimeWindowRisk(target.routes, newUnit.cap.value, cfg);
+    return {
+      evaluable: true,
+      beforeEnd: formatHM(before.endMinutes),
+      afterEnd: formatHM(after.endMinutes),
+      beforeEndMinutes: round(before.endMinutes),
+      afterEndMinutes: round(after.endMinutes),
+      endDeltaMinutes: round(before.endMinutes) - round(after.endMinutes), // 正=短縮 / 負=悪化
+      beforeDeliveryMinutes: round(before.deliveryMinutes),
+      afterDeliveryMinutes: round(after.deliveryMinutes),
+      windowsUnconfirmed: tw && !(rb.evaluable && ra.evaluable),
+    };
+  }
+
+  function planTimeImpact(rows) {
+    if (!rows.length || rows.some(function (r) { return !r.timeImpact.evaluable; })) {
+      return { evaluable: false, worsened: null };
+    }
+    var db = 0;
+    var da = 0;
+    var fb = null;
+    var fa = null;
+    var anyLater = false;
+    rows.forEach(function (r) {
+      var t = r.timeImpact;
+      db += t.beforeDeliveryMinutes;
+      da += t.afterDeliveryMinutes;
+      fb = fb === null ? t.beforeEndMinutes : Math.max(fb, t.beforeEndMinutes);
+      fa = fa === null ? t.afterEndMinutes : Math.max(fa, t.afterEndMinutes);
+      if (t.afterEndMinutes > t.beforeEndMinutes) anyLater = true;
+    });
+    return {
+      evaluable: true,
+      totalDeliveryBeforeMinutes: db,
+      totalDeliveryAfterMinutes: da,
+      totalDeliveryDeltaMinutes: db - da, // 正=短縮
+      finalEndBefore: formatHM(fb),
+      finalEndAfter: formatHM(fa),
+      finalEndDeltaMinutes: fb - fa,
+      anyCourseLater: anyLater,
+      worsened: fa > fb || da > db || anyLater,
     };
   }
 
@@ -1131,12 +1482,13 @@
     var expDb = input && input.experienceDb;
     var built = buildUnits((input && input.routes) || [], cfg);
     var units = built.units.filter(function (u) {
-      return (u.vehicleClass === 'Biker' || u.vehicleClass === 'Standard') && !u.cycleMixed;
+      return (u.vehicleClass === 'Biker' || u.vehicleClass === 'Standard') && !u.cycleMixed && !u.identityConflict;
     });
+    var areaIndex = buildAreaIndex(expDb);
     var unitByKey = {};
     units.forEach(function (u) {
       unitByKey[u.key] = u;
-      u.areas = unitAreas(u);
+      u.areas = prepareUnitAreas(u, areaIndex).areas; // 経験DBに無いエリアは評価に含めない（未経験扱いしない）
     });
 
     function scenarioFromAssign(newDriverOfUnit, followMoves) {
@@ -1264,9 +1616,14 @@
     modelRoutes: modelRoutes,
     timeWindowRisk: timeWindowRisk,
     buildUnits: buildUnits,
+    checkDriverMove: checkDriverMove,
+    checkAffiliation: checkAffiliation,
+    CONSTRAINT_LABELS: CONSTRAINT_LABELS,
     buildCapabilityPlan: buildCapabilityPlan,
     findAreaRecord: findAreaRecord,
     evaluateExperience: evaluateExperience,
+    buildAreaIndex: buildAreaIndex,
+    prepareUnitAreas: prepareUnitAreas,
     hungarian: hungarian,
     buildAreaExperiencePlan: buildAreaExperiencePlan,
     buildComparison: buildComparison,

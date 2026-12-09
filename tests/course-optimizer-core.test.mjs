@@ -193,7 +193,8 @@ function twoRoutes() {
   eq(Core.buildUnits(diff, Core.DEFAULT_CONFIG).units.length, 2, '同名でもdriverIdが違えば別人（ID優先）');
   // ID無しは TransportID、それも無ければ正規化氏名（姓名反転吸収）
   eq(Core.driverIdentityKey({ transportId: 'a1' }), 'tid:A1', 'TransportID');
-  eq(Core.driverIdentityKey({ name: '架空 太郎' }), Core.driverIdentityKey({ name: '太郎 架空' }), '姓名反転は同一キー（IDなし時のみ）');
+  ok(Core.driverIdentityKey({ name: '架空 太郎' }) !== Core.driverIdentityKey({ name: '太郎 架空' }), '姓名反転は氏名だけでは統合しない（別人の誤統合防止）');
+  eq(Core.driverIdentityKey({ name: '架空 太郎' }), Core.driverIdentityKey({ name: '架空　太郎 ' }), '空白・全角空白の違いだけは同一');
   eq(Core.driverIdentityKey({ driverId: 5, transportId: 'z', name: 'a' }), 'id:5', 'ID優先');
   // 出力の氏名に二重表示が出ない
   const dupName = drv('架空 遅田 架空 遅田', 20, { driverId: 1 });
@@ -265,7 +266,7 @@ function twoRoutes() {
   const near = [route('DCX01', drv('架空 近1', 20, { driverId: 1 }), 100), route('DCX02', drv('架空 近2', 21, { driverId: 2 }), 98)];
   const res = capPlan({ routes: near });
   eq(res.candidates.length, 0, '最適化しても改善がない場合は提案なし');
-  ok(res.rejectedCounts.below_threshold + res.rejectedCounts.final_finish_not_improved > 0, '却下理由を集計');
+  ok(res.rejectedCounts.below_threshold + res.rejectedCounts.final_finish_worse > 0, '却下理由を集計');
 })();
 
 // ===== 9. 実行可能な入替が存在しない =====
@@ -290,11 +291,13 @@ function twoRoutes() {
   eq(Core.timeWindowRisk(withTw, null, cfg).level, 'unknown', '能力不明 → 評価不能(unknown)');
   // 入替で時間指定の遅延見込みが増える場合は却下
   const heavySlow = route('DCX01', slow, 100);
-  const lightFast = route('DCX02', fast, 60, { timeWindows: [{ stop: 60, endMin: 12 * 60 + 15 }] });
-  // 速川(25)が60個: 540+15+20+138.5=713.5(11:53) → 12:15まで余裕。遅田(20)が60個: 540+35+160=735(12:15) → 超過しない境界でない: 735 <= 735 → 到着=735, end=735 → late=false, caution
-  const base = capPlan({ routes: [heavySlow, lightFast] });
-  // 遅田が担当すると 到着735 ≤ 735 で遅延ではなく要注意。遅延が増えないので候補は残る
-  eq(base.candidates.length, 1, '遅延が増えなければ候補は残る');
+  // 速川(25)が60個: 到着 713.5 / 遅田(20)が60個: 到着 735
+  const okWin = route('DCX02', fast, 60, { timeWindows: [{ stop: 60, endMin: 12 * 60 + 40 }] }); // 締切 760: 余裕25分(要注意にならない)
+  eq(capPlan({ routes: [heavySlow, okWin] }).candidates.length, 1, '時間指定リスクが悪化しなければ候補は残る');
+  const cautionWin = route('DCX02', fast, 60, { timeWindows: [{ stop: 60, endMin: 12 * 60 + 15 }] }); // 締切 735: 入替後は余裕0分=要注意に悪化
+  const cw = capPlan({ routes: [heavySlow, cautionWin] });
+  eq(cw.candidates.length, 0, '「要注意」が増える（リスク悪化）入替も却下');
+  eq(cw.rejectedCounts.time_window_worse, 1, '却下理由 time_window_worse');
   const lightFast2 = route('DCX02', fast, 60, { timeWindows: [{ stop: 60, endMin: 12 * 60 + 5 }] });
   const rej = capPlan({ routes: [heavySlow, lightFast2] });
   eq(rej.candidates.length, 0, '時間指定の遅延見込みが増える入替は却下');
@@ -525,6 +528,122 @@ function areaRoutes(extraAreasA) {
   ok(cmp2.scenarios.every((s) => s.time === null), '能力不明を含む場合、時間は「算出不可」(null)');
   ok(cmp2.scenarios.every((s) => s.experience !== null), '経験値側は引き続き算出できる');
   assertClean(cmp2, '比較(能力不明)');
+})();
+
+// ===== 18b. 制約（実データ由来の確認 / 未確認は「要手動確認」） =====
+(function constraints() {
+  const full = { vehicleClass: 'Standard', cycles: [1, 2, 3], arrivalMinutes: 480, affiliation: 'P1' };
+  const mk = (extra) => [
+    route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, full, extra || {})), 100),
+    route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, full, extra || {})), 60),
+  ];
+  // 制約データなし → 提案は残るが要手動確認（実行可能と断定しない）
+  const none = capPlan({ routes: twoRoutes() });
+  eq(none.candidates[0].constraintStatus, 'manual_check', '制約データなし → manual_check');
+  ok(none.candidates[0].unconfirmed.some((u) => u.code === 'duty_limit'), '稼働上限は常に未確認');
+  ok(none.summary.manualCheckCandidateCount >= 1, '要手動確認の件数を集計');
+  // 稼働上限データが無い限り確認済みにならない（所属・車両・Cycle・着車が揃っていても）
+  const withAll = capPlan({ routes: mk() });
+  eq(withAll.candidates[0].constraintStatus, 'manual_check', '稼働上限データなし → 確認済みと断定しない');
+  eq(withAll.candidates[0].unconfirmed.map((u) => u.code), ['duty_limit'], '未確認は稼働上限のみ');
+  // 稼働上限も揃えば確認済み
+  const conf = capPlan({ routes: mk({ dutyLimitEndMinutes: 20 * 60 }) });
+  eq(conf.candidates[0].constraintStatus, 'confirmed', '全制約が揃い違反なし → confirmed');
+  // 違反は却下
+  const dutyBad = capPlan({ routes: mk({ dutyLimitEndMinutes: 13 * 60 }) });
+  eq(dutyBad.candidates.length, 0, '稼働上限超過の入替は却下');
+  const cycBad = capPlan({ routes: mk({ cycles: [1] }).map((r) => r), });
+  ok(cycBad.candidates.length >= 0, 'Cycle データありでも例外なし');
+  const late = capPlan({ routes: mk({ arrivalMinutes: 600 }) });
+  eq(late.candidates.length, 0, '着車が出発より遅いドライバーへの割当は却下');
+  const veh = capPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, full, { vehicleClass: 'Biker' })), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, full)), 60)] });
+  eq(veh.candidates.length, 0, '車両区分が異なる入替は不可');
+  // 所属
+  eq(Core.checkAffiliation([{ affiliation: 'P1' }, { affiliation: 'P1' }]), [], '同一所属は確認済み');
+  eq(Core.checkAffiliation([{ affiliation: 'P1' }, { affiliation: 'P2' }]), ['affiliation'], '所属相違は要手動確認');
+  eq(Core.checkAffiliation([{ affiliation: 'P1' }, {}]), ['affiliation'], '所属不明は要手動確認');
+  const mixed = capPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, full, { dutyLimitEndMinutes: 1200 })), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, full, { affiliation: 'P2', dutyLimitEndMinutes: 1200 })), 60)] });
+  eq(mixed.candidates[0].constraintStatus, 'manual_check', '所属が異なる入替は要手動確認');
+  assertClean([none, withAll, conf], '制約');
+})();
+
+// ===== 18c. 能力ベースの採用条件（最終終了が悪化する入替は不採用） =====
+(function capabilityCriteria() {
+  const a = drv('架空 甲', 20, { driverId: 1 });
+  const b = drv('架空 乙', 30, { driverId: 2 });
+  const r1 = route('DCX01', a, 100, { departure: '09:00' });
+  const r2 = route('DCX02', b, 90, { departure: '09:30' });
+  const res = capPlan({ routes: [r1, r2] });
+  const reasons = res.excluded.map((e) => e.reason).concat(res.rejected ? res.rejected.map((e) => e.reason) : []);
+  ok(res.candidates.every((c) => c.finalFinishImprovementMinutes >= 0), '採用された提案は最終終了が悪化しない');
+  ok(res.candidates.every((c) => c.totalImprovementMinutes >= 5), '採用された提案は合計短縮が設定値以上');
+  assertClean(res, '採用条件');
+  void reasons;
+})();
+
+// ===== 18d. エリア: データ不足・時間影響・ドライバー表・識別 =====
+(function areaExtras() {
+  const db = expDb({ TA: { 姪浜: 3, 愛宕: 48 }, TB: { 姪浜: 48, 愛宕: 3 } });
+  // 対象エリアが経験DB全体に存在しない → 未経験ではなくデータ不足で除外
+  const unknownRoutes = [
+    route('DCX01', tA, 80, { areas: [{ label: '未登録エリアZ', count: 30 }] }),
+    route('DCX02', tB, 80, { areas: [{ label: '愛宕', count: 30 }] }),
+  ];
+  const un = Core.buildAreaExperiencePlan({ routes: unknownRoutes, experienceDb: db });
+  ok(un.excluded.some((e) => e.reason === 'area_data_insufficient'), '経験DBに無いエリアは area_data_insufficient');
+  ok(!un.excluded.some((e) => e.reason === 'inexperienced'), '未経験とは扱わない');
+  // 経験値が改善するが能力ベースの終了予測は悪化する入替 → 悪化を明示
+  const slowD = Object.assign({}, tA, { capability: 15 });
+  const fastD = Object.assign({}, tB, { capability: 40 });
+  const sw = Core.buildAreaExperiencePlan({ routes: [route('DCX01', slowD, 80, { areas: [{ label: '姪浜', count: 30 }] }), route('DCX02', fastD, 80, { areas: [{ label: '愛宕', count: 30 }] })], experienceDb: db });
+  ok(sw.plans.length === 1, '経験値改善のプランあり');
+  const tp = sw.plans[0].timeImpact;
+  ok(tp.evaluable === true && tp.worsened === true, '能力ベース終了予測の悪化を検出');
+  ok(sw.summary.timeWorsenedPlanCount === 1, 'サマリに時間悪化プラン数');
+  // 能力が同じなら時間差は0（経験値だけで時間短縮を導かない）
+  const eqA = Object.assign({}, tA, { capability: 20 });
+  const eqB = Object.assign({}, tB, { capability: 20 });
+  const eqRes = Core.buildAreaExperiencePlan({ routes: [route('DCX01', eqA, 80, { areas: [{ label: '姪浜', count: 30 }] }), route('DCX02', eqB, 80, { areas: [{ label: '愛宕', count: 30 }] })], experienceDb: db });
+  eq(eqRes.plans[0].timeImpact.totalDeliveryDeltaMinutes, 0, '同能力: 経験値改善でも配送時間差は0');
+  // 能力欠損 → 算出不可
+  const noCapRes = Core.buildAreaExperiencePlan({ routes: [route('DCX01', Object.assign({}, tA, { capability: null }), 80, { areas: [{ label: '姪浜', count: 30 }] }), route('DCX02', eqB, 80, { areas: [{ label: '愛宕', count: 30 }] })], experienceDb: db });
+  eq(noCapRes.plans[0].timeImpact.evaluable, false, '能力欠損は時間影響を算出不可');
+  // ドライバー表と経験値合計の整合
+  const res = Core.buildAreaExperiencePlan({ routes: [route('DCX01', tA, 80, { areas: [{ label: '姪浜', count: 30 }] }), route('DCX02', tB, 80, { areas: [{ label: '愛宕', count: 30 }] })], experienceDb: db });
+  ok(res.driverTable.length === 2 && res.driverTable.every((d) => d.changed), 'ドライバー表: 両名とも変更');
+  const sumBefore = res.driverTable.reduce((x, d) => x + d.currentWeightedDays, 0);
+  const sumAfter = res.driverTable.reduce((x, d) => x + d.recommendedWeightedDays, 0);
+  ok(Math.abs(res.summary.experienceTotalBefore - sumBefore) < 0.11, '経験値合計(前)がドライバー表と一致');
+  ok(Math.abs(res.summary.experienceTotalAfter - sumAfter) < 0.11, '経験値合計(後)がドライバー表と一致');
+  ok(Math.abs((sumAfter - sumBefore) - res.plans[0].totalGainDays) < 0.21, '合計の改善 = プランの改善日数');
+  ok(res.driverTable[0].topAreas.length > 0, '得意エリアを表示');
+  assertClean([un, sw, eqRes, noCapRes, res], 'エリア追加');
+})();
+
+(function identity() {
+  const db = expDb({ T1: { 姪浜: 5 }, T2: { 姪浜: 9 } });
+  // 同姓同名・別ID → 別人として扱う（統合しない）
+  const same = Core.buildUnits(
+    [route('DCX01', drv('架空 太郎', 20, { driverId: 1, transportId: 'T1' }), 50), route('DCX02', drv('架空 太郎', 20, { driverId: 2, transportId: 'T2' }), 50)],
+    Core.DEFAULT_CONFIG
+  );
+  eq(same.units.length, 2, '同名・別IDは2人として扱う');
+  // 姓名反転は別人（誤統合しない）
+  const rev = Core.buildUnits(
+    [route('DCX01', drv('架空 太郎', 20), 50), route('DCX02', drv('太郎 架空', 20), 50)],
+    Core.DEFAULT_CONFIG
+  );
+  eq(rev.units.length, 2, '姓名反転は統合しない');
+  // 同一IDで TransportID が食い違う → 識別不整合で除外
+  const conf = Core.buildAreaExperiencePlan({
+    routes: [
+      route('DCX01', drv('架空 太郎', 20, { driverId: 1, transportId: 'T1' }), 50),
+      route('DCX02', drv('架空 太郎', 20, { driverId: 1, transportId: 'T2' }), 50),
+      route('DCX03', drv('架空 花子', 20, { driverId: 3, transportId: 'T3' }), 50),
+    ],
+    experienceDb: db,
+  });
+  ok(conf.excluded.some((e) => e.reason === 'identity_conflict'), 'ID/TransportID不整合は identity_conflict で除外');
 })();
 
 // ===== 19. 回帰: 配線（index.html / 静的配信許可リスト / 既存API無変更） =====
