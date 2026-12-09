@@ -985,7 +985,10 @@
       '<h4 class="text-base font-bold">' +
       escapeHtml(name) +
       '</h4>' +
+      '<div class="flex items-center gap-3">' +
+      '<button type="button" id="as-exp-detail-print" class="text-xs btn-secondary px-3 py-1 rounded">🖨 印刷・PDF出力</button>' +
       '<button type="button" id="as-exp-detail-close" class="text-xs text-ink-lighter hover:text-ink">✕ 閉じる</button>' +
+      '</div>' +
       '</div>' +
       '<div class="mt-2 grid grid-cols-1 md:grid-cols-3 gap-2 text-sm">' +
       '<div><span class="text-xs text-ink-lighter">TransportID</span><br><span class="font-mono">' +
@@ -1027,6 +1030,12 @@
     box.innerHTML = html;
     box.classList.remove('hidden');
 
+    var printBtn = el('as-exp-detail-print');
+    if (printBtn) {
+      printBtn.addEventListener('click', function () {
+        printDriverDetail(state.selectedTransportId);
+      });
+    }
     var closeBtn = el('as-exp-detail-close');
     if (closeBtn) {
       closeBtn.addEventListener('click', function () {
@@ -1034,6 +1043,212 @@
         renderDriverDetail();
         renderExperienceTable();
       });
+    }
+  }
+
+  // ---- 個人エリア経験実績表: A4印刷 / PDF出力（ブラウザ標準の印刷機能のみ使用） ----
+  var PRINT_SHEET_ID = 'as-exp-print-sheet';
+  var PRINT_STYLE_ID = 'as-exp-print-style';
+  var PRINT_BODY_CLASS = 'as-exp-printing';
+
+  var PRINT_CSS =
+    '#' + PRINT_SHEET_ID + '{display:none}' +
+    '@media print{' +
+    '@page{size:A4 portrait;margin:10mm 10mm 14mm 10mm;' +
+    '@bottom-center{content:"OFK3 配送管理システム / 社内管理用　（" counter(page) " / " counter(pages) "）";' +
+    'font-size:8pt;color:#000;vertical-align:top;padding-top:2mm}}' +
+    'html,body{background:#fff!important;margin:0!important;padding:0!important;height:auto!important;min-height:0!important;overflow:visible!important}' +
+    'body.' + PRINT_BODY_CLASS + ' > *:not(#' + PRINT_SHEET_ID + '){display:none!important}' +
+    'body.' + PRINT_BODY_CLASS + ' #' + PRINT_SHEET_ID + '{display:block!important;position:static;color:#000;background:#fff;' +
+    'font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;font-size:10pt;line-height:1.25;box-sizing:border-box;' +
+    '-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+    '#' + PRINT_SHEET_ID + ' *{box-sizing:border-box}' +
+    '#' + PRINT_SHEET_ID + ' .pr-title{font-size:15pt;font-weight:700;margin:0 0 1mm}' +
+    '#' + PRINT_SHEET_ID + ' .pr-date{font-size:9pt;text-align:right;margin:0 0 2mm}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head{display:flex;flex-wrap:wrap;border:1.5px solid #000;margin-bottom:3mm}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head > div{padding:1.5mm 3mm;border-right:1px solid #000;min-width:0}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head > div:last-child{border-right:0}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head .pr-name{flex:1 1 100%;border-right:0;border-bottom:1px solid #000}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head .pr-tid{flex:2 1 0}' +
+    '#' + PRINT_SHEET_ID + ' .pr-head .pr-cap,#' + PRINT_SHEET_ID + ' .pr-head .pr-cnt{flex:1 1 0}' +
+    '#' + PRINT_SHEET_ID + ' .pr-lbl{font-size:8pt;display:block}' +
+    '#' + PRINT_SHEET_ID + ' .pr-val{font-size:12pt;font-weight:700;overflow-wrap:anywhere;word-break:break-all}' +
+    '#' + PRINT_SHEET_ID + ' .pr-name .pr-val{font-size:14pt}' +
+    '#' + PRINT_SHEET_ID + ' .pr-sub{font-size:10.5pt;font-weight:700;margin:0 0 1.5mm}' +
+    '#' + PRINT_SHEET_ID + ' .pr-row{display:flex;border-left:1px solid #666;border-top:1px solid #666;' +
+    'break-inside:avoid;page-break-inside:avoid}' +
+    '#' + PRINT_SHEET_ID + ' .pr-row:last-child{border-bottom:1px solid #666}' +
+    '#' + PRINT_SHEET_ID + ' .pr-cell{flex:1 1 0;min-width:0;padding:0.6mm 2mm;border-right:1px solid #666;' +
+    'break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere;word-break:break-all}' +
+    '#' + PRINT_SHEET_ID + ' .pr-area{font-weight:700;font-size:10pt}' +
+    '#' + PRINT_SHEET_ID + ' .pr-meta{font-size:8.5pt}' +
+    '#' + PRINT_SHEET_ID + ' .pr-empty{border:1px solid #666;padding:4mm;text-align:center}' +
+    '}';
+
+  function pad2(n) {
+    return (n < 10 ? '0' : '') + n;
+  }
+
+  function formatPrintDate(d) {
+    return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+
+  // 画面表示（renderDriverDetail）と同じデータ源から全エリアを取得する（表示領域に依存しない）
+  function getDriverPrintData(tid) {
+    if (!tid) return null;
+    var entry = state.experience && state.experience.byTransportId && state.experience.byTransportId[tid];
+    var listItem = null;
+    if (!entry) {
+      var all = getExperienceDriverList();
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].transportId === tid) listItem = all[i];
+      }
+      if (!listItem) return null;
+      entry = { transportId: listItem.transportId, driverName: listItem.driverName, areas: {}, areaCount: 0 };
+    }
+    var name = entry.driverName || (listItem && listItem.driverName) || '(名前なし)';
+    var areas = entry.areas || {};
+    var keys = Object.keys(areas).sort(function (a, b) {
+      return (areas[b].experienceDays || 0) - (areas[a].experienceDays || 0);
+    });
+    return {
+      name: name,
+      transportId: entry.transportId,
+      capability: getCapability(name, entry.transportId),
+      areaCount: entry.areaCount,
+      areas: keys.map(function (k) {
+        return areas[k];
+      }),
+    };
+  }
+
+  function mk(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text; // textContent のみ使用（XSS対策）
+    return n;
+  }
+
+  function labelValue(cls, label, value) {
+    var d = mk('div', cls);
+    d.appendChild(mk('span', 'pr-lbl', label));
+    d.appendChild(mk('span', 'pr-val', value));
+    return d;
+  }
+
+  function buildPrintSheet(data) {
+    var sheet = mk('div');
+    sheet.id = PRINT_SHEET_ID;
+    sheet.appendChild(mk('h1', 'pr-title', 'OFK3 エリア経験実績表'));
+    sheet.appendChild(mk('div', 'pr-date', '出力年月日: ' + formatPrintDate(new Date())));
+
+    var head = mk('div', 'pr-head');
+    head.appendChild(labelValue('pr-name', 'ドライバー氏名', data.name));
+    head.appendChild(labelValue('pr-tid', 'Transport ID', data.transportId || '-'));
+    head.appendChild(
+      labelValue(
+        'pr-cap',
+        '1時間あたり能力（個/h）',
+        data.capability == null || !isFinite(data.capability) ? '未登録' : Number(data.capability).toFixed(1)
+      )
+    );
+    head.appendChild(labelValue('pr-cnt', '経験エリア数', String(data.areas.length)));
+    sheet.appendChild(head);
+
+    sheet.appendChild(mk('div', 'pr-sub', 'エリア経験一覧（経験日数の多い順）'));
+    if (!data.areas.length) {
+      sheet.appendChild(mk('div', 'pr-empty', '経験データなし'));
+    } else {
+      for (var i = 0; i < data.areas.length; i += 3) {
+        var row = mk('div', 'pr-row');
+        for (var c = 0; c < 3; c++) {
+          var ar = data.areas[i + c];
+          var cell = mk('div', 'pr-cell');
+          if (ar) {
+            cell.appendChild(mk('div', 'pr-area', ar.area || '-'));
+            var statusLabel = AssignSupportCore.getExperienceStatusLabel(ar.experienceDays);
+            cell.appendChild(
+              mk(
+                'div',
+                'pr-meta',
+                (Number(ar.experienceDays) || 0) > 0
+                  ? AssignSupportCore.formatExperienceDaysDisplay(ar.experienceDays) + '（' + statusLabel + '）'
+                  : statusLabel // 0日は評価区分自体が「確認なし（…）」のため重複表示しない
+              )
+            );
+            cell.appendChild(mk('div', 'pr-meta', '最終配送日 ' + (ar.lastVisitDate || '-')));
+          }
+          row.appendChild(cell);
+        }
+        sheet.appendChild(row);
+      }
+    }
+    return sheet;
+  }
+
+  function isPrintMediaActive() {
+    return !!(window.matchMedia && window.matchMedia('print').matches);
+  }
+
+  function removePrintArtifacts() {
+    var sheet = el(PRINT_SHEET_ID);
+    if (sheet && sheet.parentNode) sheet.parentNode.removeChild(sheet);
+    var st = el(PRINT_STYLE_ID);
+    if (st && st.parentNode) st.parentNode.removeChild(st);
+    document.body.classList.remove(PRINT_BODY_CLASS);
+  }
+
+  // 後始末の起点（afterprint / 印刷メディア終了 / 印刷後の最初の操作）は固定関数参照にして重複登録を防ぐ。
+  // 印刷プレビュー表示中（印刷メディア有効中）は、どの経路でも DOM を削除しない。
+  var printMql = null;
+
+  function disarmPrintCleanup() {
+    window.removeEventListener('afterprint', onPrintCleanupSignal);
+    document.removeEventListener('pointerdown', onPrintCleanupSignal, true);
+    document.removeEventListener('keydown', onPrintCleanupSignal, true);
+    if (printMql && printMql.removeEventListener) printMql.removeEventListener('change', onPrintCleanupSignal);
+    printMql = null;
+  }
+
+  function armPrintCleanup() {
+    disarmPrintCleanup();
+    window.addEventListener('afterprint', onPrintCleanupSignal);
+    // afterprint が発火しないブラウザ向けの保険: 印刷メディア終了時、または印刷後の最初のユーザー操作で後始末
+    if (window.matchMedia) {
+      printMql = window.matchMedia('print');
+      if (printMql.addEventListener) printMql.addEventListener('change', onPrintCleanupSignal);
+    }
+    document.addEventListener('pointerdown', onPrintCleanupSignal, true);
+    document.addEventListener('keydown', onPrintCleanupSignal, true);
+  }
+
+  function onPrintCleanupSignal() {
+    if (isPrintMediaActive()) return; // プレビュー中は削除しない
+    disarmPrintCleanup();
+    removePrintArtifacts();
+  }
+
+  function printDriverDetail(tid) {
+    // 前回の残りがあれば（プレビュー中でない場合のみ）片付けてから作り直す
+    if (!isPrintMediaActive()) {
+      disarmPrintCleanup();
+      removePrintArtifacts();
+    }
+    try {
+      var data = getDriverPrintData(tid);
+      if (!data) return;
+      var style = document.createElement('style');
+      style.id = PRINT_STYLE_ID;
+      style.textContent = PRINT_CSS; // @page は印刷時のみ有効な動的styleに限定（他画面の印刷に影響させない）
+      document.head.appendChild(style);
+      document.body.appendChild(buildPrintSheet(data));
+      document.body.classList.add(PRINT_BODY_CLASS);
+      armPrintCleanup();
+      window.print();
+    } catch (e) {
+      disarmPrintCleanup();
+      removePrintArtifacts(); // 例外時も通常画面へ復帰
+      console.warn('print failed:', e && e.message);
     }
   }
 
