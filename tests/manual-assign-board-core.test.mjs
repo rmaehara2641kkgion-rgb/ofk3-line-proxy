@@ -220,6 +220,69 @@ function runAmazonNameTests() {
   // is genuinely being called (not reimplemented) — stats field passthrough proves it.
   assert(c1.stats && c1.stats.eligibleCount === 3, 'stats passed through from the real reused eligibility function');
 
+  // ---- 着車時間順（SHIFT_MASTER 注入）。SHIFT_MASTER は index.html の定義をそのまま抽出して使う（固定値の再定義なし）
+  var fs = require('fs');
+  var indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  var smSrc = indexHtml.match(/var SHIFT_MASTER = \{[\s\S]*?\n    \};/)[0];
+  var SHIFT_MASTER = new Function(smSrc + '; return SHIFT_MASTER;')();
+  // manual-assign-board.js#mabArrivalMinutes と同一ロジック
+  function arrivalOf(entry) {
+    var key = entry.shiftCodeDisplay;
+    var m = key ? SHIFT_MASTER[key] : null;
+    return m && typeof m.minutes === 'number' ? m.minutes : null;
+  }
+  function names(res) { return res.roster.map(function (r) { return (r.amazonName || '(未解決)') + '/' + r.shiftCode; }).join(','); }
+  function mk(tid, amazon, shift) { return { transportId: tid, name: 'n' + tid, amazonName: amazon, shiftCode: shift }; }
+
+  // 全シフト区分混在 + 入力順が着車順と逆 + 同一着車時間 + 未照合者
+  var mixed = [
+    mk('1', 'Zed', 'C3'), mk('2', 'Yan', 'b2'), mk('3', 'Xia', '❽'), mk('4', 'Wen', 'C1'), mk('5', 'Vic', '〇'),
+    mk('6', 'Uma', 'b1'), mk('7', 'Tom', 'bike'), mk('8', '', 'bike'), mk('9', 'Abe', 'bike'), mk('10', 'Sam', '研修')
+  ];
+  var m1 = MAB.buildAmazonNameRosterForCycle(mixed, 'C1', AssignSupportCore.filterWorkersByCycleEligibility, arrivalOf);
+  // C1 = bike,b1,〇,C1 : 09:00(bike,b1) → 11:00(〇,C1)。同一時間内は Amazon Name 順（未解決は name 'n8' で比較）
+  var m1Times = m1.roster.map(function (r) { return r.arrivalMinutes; });
+  assert(m1Times.every(function (t, i) { return i === 0 || m1Times[i - 1] <= t; }), 'C1 ascending by arrival minutes: ' + m1Times.join(','));
+  assert(m1.roster.length === 6 && m1Times.filter(function (t) { return t === 540; }).length === 4, 'C1: 4 people at 09:00 (bike x3 + b1), got ' + names(m1));
+  var at900 = m1.roster.filter(function (r) { return r.arrivalMinutes === 540; }).map(function (r) { return r.amazonName || r.name; });
+  assert(at900.join(',') === at900.slice().sort(function (a, b) { return a.localeCompare(b, 'ja'); }).join(','), 'same arrival time keeps Amazon Name order: ' + at900.join(','));
+  var at1100 = m1.roster.filter(function (r) { return r.arrivalMinutes === 660; }).map(function (r) { return r.amazonName; });
+  assert(at1100.join(',') === 'Vic,Wen', '〇 and C1 share 11:00, name order, got ' + at1100.join(','));
+  assert(m1.roster.some(function (r) { return r.resolved === false; }), 'unresolved still present (not dropped)');
+  assert(m1.roster.every(function (r) { return r.arrivalUnknown === false; }), 'no unknown arrival in C1');
+
+  var m2 = MAB.buildAmazonNameRosterForCycle(mixed, 'C2', AssignSupportCore.filterWorkersByCycleEligibility, arrivalOf);
+  assert(m2.roster.map(function (r) { return r.shiftCode; }).filter(function (c) { return c !== 'bike'; }).join(',') === '❽,b2', 'C2: bike(09:00) < ❽(14:40) < b2(15:00)');
+  assert(m2.roster[m2.roster.length - 2].shiftCode === '❽' && m2.roster[m2.roster.length - 1].shiftCode === 'b2', 'C2 tail is ❽ then b2');
+
+  var m3 = MAB.buildAmazonNameRosterForCycle(mixed, 'C3', AssignSupportCore.filterWorkersByCycleEligibility, arrivalOf);
+  assert(m3.roster.map(function (r) { return r.shiftCode; }).join(',') === '〇,C3', 'C3: 〇(11:00) before C3(18:30), got ' + names(m3));
+
+  // eligibility (who is in the list) is unchanged by passing the arrival function
+  [['C1', c1], ['C2', c2], ['C3', c3]].forEach(function (pair) {
+    var withFn = MAB.buildAmazonNameRosterForCycle(cycleEntries, pair[0], AssignSupportCore.filterWorkersByCycleEligibility, arrivalOf);
+    assert(withFn.roster.map(function (r) { return r.transportId; }).sort().join(',') === pair[1].roster.map(function (r) { return r.transportId; }).sort().join(','), pair[0] + ' membership unchanged');
+    assert(JSON.stringify(withFn.stats) === JSON.stringify(pair[1].stats), pair[0] + ' stats unchanged');
+  });
+
+  // 着車時間不明（SHIFT_MASTER にキー無し / arrival:null）は推定せず末尾。既存の Cycle 判定は変えない
+  var unknownFn = function (entry) { return entry.shiftCode === 'bike' ? null : arrivalOf(entry); };
+  var mu = MAB.buildAmazonNameRosterForCycle(mixed, 'C1', AssignSupportCore.filterWorkersByCycleEligibility, unknownFn);
+  var muCodes = mu.roster.map(function (r) { return r.shiftCode + ':' + (r.arrivalUnknown ? 'U' : 'K'); });
+  var firstUnknown = muCodes.indexOf('bike:U');
+  assert(firstUnknown === mu.roster.length - 3 && muCodes.slice(firstUnknown).every(function (c) { return c === 'bike:U'; }), 'unknown arrival people are all at the tail: ' + muCodes.join(','));
+  assert(mu.roster.slice(0, firstUnknown).every(function (r) { return r.arrivalMinutes != null; }), 'known arrivals first');
+  var tailNames = mu.roster.slice(firstUnknown).map(function (r) { return r.amazonName || r.name; });
+  assert(tailNames.join(',') === tailNames.slice().sort(function (a, b) { return a.localeCompare(b, 'ja'); }).join(','), 'tail keeps Amazon Name order');
+  // 完全に着車時間を引けない（SHIFT_MASTER 未定義相当）場合は全員不明＝従来の Amazon Name 順
+  var allUnknown = MAB.buildAmazonNameRosterForCycle(mixed, 'C1', AssignSupportCore.filterWorkersByCycleEligibility, function () { return null; });
+  var legacy = MAB.buildAmazonNameRosterForCycle(mixed, 'C1', AssignSupportCore.filterWorkersByCycleEligibility);
+  assert(allUnknown.roster.map(function (r) { return r.transportId; }).join(',') === legacy.roster.map(function (r) { return r.transportId; }).join(','), 'all-unknown == legacy Amazon Name order');
+  assert(legacy.roster.every(function (r) { return !('arrivalUnknown' in r); }), 'no arrival fn: legacy shape unchanged');
+
+  // SHIFT_MASTER の「嘉」(arrival:null) は不明として末尾（シフト記号→キーが引けない/時間なし）
+  assert(SHIFT_MASTER['\u5609'].minutes === null, 'SHIFT_MASTER marks 嘉 as no arrival time');
+
   console.log('manual-assign-board-core.test.mjs: Amazon Name (right pane) tests passed');
 }
 
