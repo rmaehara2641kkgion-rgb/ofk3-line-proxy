@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node inject-tenko-audit.js",
     "dev": "node inject-tenko-audit.js",
+    "test:area-experience-print": "node tests/area-experience-print.test.mjs",
     "test:area-experience": "node tests/area-experience-core.test.mjs && node tests/area-experience-gas-api.test.mjs",
     "test:index-delivery": "node tests/index-delivery.test.mjs",
     "test:course-optimizer": "node tests/course-optimizer-core.test.mjs && node tests/course-optimizer-ui.test.mjs",
