@@ -1193,25 +1193,29 @@
     document.body.classList.remove(PRINT_BODY_CLASS);
   }
 
+  // 固定の関数参照を使うため、何度 addEventListener しても重複登録されない
+  function onAfterPrint() {
+    window.removeEventListener('afterprint', onAfterPrint);
+    cleanupPrintSheet();
+  }
+
   function printDriverDetail(tid) {
-    cleanupPrintSheet(); // 前回分（別ドライバー）が残らないよう必ず作り直す
-    var data = getDriverPrintData(tid);
-    if (!data) return;
-    var style = document.createElement('style');
-    style.id = PRINT_STYLE_ID;
-    style.textContent = PRINT_CSS; // @page は印刷時のみ有効な動的styleに限定（他画面の印刷に影響させない）
-    document.head.appendChild(style);
-    document.body.appendChild(buildPrintSheet(data));
-    document.body.classList.add(PRINT_BODY_CLASS);
-    // 印刷完了・キャンセルのどちらでも afterprint が発火し、元の画面へ戻す
-    window.addEventListener('afterprint', function onAfter() {
-      window.removeEventListener('afterprint', onAfter);
-      cleanupPrintSheet();
-    });
+    cleanupPrintSheet(); // 前回分（別ドライバー・キャンセル後の残り）が残らないよう必ず作り直す
     try {
+      var data = getDriverPrintData(tid);
+      if (!data) return;
+      var style = document.createElement('style');
+      style.id = PRINT_STYLE_ID;
+      style.textContent = PRINT_CSS; // @page は印刷時のみ有効な動的styleに限定（他画面の印刷に影響させない）
+      document.head.appendChild(style);
+      document.body.appendChild(buildPrintSheet(data));
+      document.body.classList.add(PRINT_BODY_CLASS);
+      // 印刷完了・キャンセルのどちらでも afterprint が発火し、元の画面へ戻す
+      window.addEventListener('afterprint', onAfterPrint);
       window.print();
     } catch (e) {
-      cleanupPrintSheet();
+      window.removeEventListener('afterprint', onAfterPrint);
+      cleanupPrintSheet(); // 例外時も通常画面へ復帰
       console.warn('print failed:', e && e.message);
     }
   }
