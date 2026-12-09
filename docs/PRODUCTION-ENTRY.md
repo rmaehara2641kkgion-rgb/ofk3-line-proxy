@@ -29,30 +29,42 @@ Phase 0（2026-08）調査 + Phase 1（2026-08）物理隔離。**本番修正�
 | Demo | `delivery-app/demo-app/` | **`demo-app/`** |
 | Legacy app | `delivery-app/index.html` | **削除済み**（Phase 3）。GAS → `gas/` |
 
-## Render 本番配信経路
+## Render 本番配信経路（2026-12 更新）
 
 ```
 render.yaml
+  branch: main / buildCommand: npm install
   startCommand: node render-webhook-server.js
 package.json
   start: node inject-tenko-audit.js  → require('./render-webhook-server.js')
 
-render-webhook-server.js L48:
-  app.use(express.static(path.join(__dirname)));  // repo root を静的配信
+render-webhook-server.js:
+  app.get(['/', '/index.html'])   buildIndexHtml() で index.html に注入タグを足して返す
+                                  Cache-Control: no-cache（毎回再検証。ETag による 304 は有効）
+  app.get('/__version')           読み取り専用。{ commit, indexHtmlSha256 } のみ返す
+  app.use(createStaticPublicPolicy({ root: __dirname }))
+                                  SEC-04: static-public-policy.js の許可リストのファイルだけを配信
+                                  （リポジトリ root 全体の express.static は廃止済み。index.html は許可リストに含めない）
 
 結果:
-  GET /              → index.html（root）
-  GET /index.html    → index.html（root）
-  GET /lat-departure-core.js  → root の JS
-  GET /assign-support.js      → root の JS
-  GET /gas/addr-master.gs     → GAS ソース（静的配信・参照用）
+  GET /, /index.html        → index.html（root, 同一内容）
+  GET /course-optimizer-*.js → 許可リストにある root の JS
+  GET /package.json 等       → 404（許可リスト外）
 ```
 
-> Phase 1 以前は `/delivery-app/index.html` で Legacy に到達できた。Phase 3 で git 追跡 Legacy コードは削除。
+- **起動ファイル:** `inject-tenko-audit.js`（または直接 `render-webhook-server.js`）。どちらでもHTML注入は同じ結果になる。
+- **本番 HTML 正本:** `index.html`（root）。`demo-app/index.html` は配信されない。
 
-- **起動ファイル:** `inject-tenko-audit.js` → `render-webhook-server.js`
-- **express.static 対象:** リポジトリ直下（`__dirname`）
-- **本番 HTML 正本:** `index.html`（root）
+### 本番がどの版かを確認する
+
+`GET /__version` は次の2項目だけを返す（認証情報・環境変数・ファイルパスは返さない）。
+
+| 項目 | 内容 |
+|---|---|
+| `commit` | Render が設定する `RENDER_GIT_COMMIT`（16進7〜40桁のみ。不正・未設定は `null`） |
+| `indexHtmlSha256` | 実際に配信される HTML（注入タグ込み）の SHA-256 |
+
+確認手順: `curl -s https://<本番>/__version` の `commit` がデプロイしたコミットと一致すること。`curl -s https://<本番>/index.html | sha256sum` が `indexHtmlSha256` と一致すること（旧版を返す中間キャッシュがあれば不一致になる）。
 
 ## 外部 JS の参照関係
 
