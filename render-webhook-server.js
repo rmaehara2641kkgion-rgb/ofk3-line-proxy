@@ -237,50 +237,50 @@ function rememberKnownLineIdsFromDrivers(drivers) {
 
 // 静的ファイル配信。index.htmlだけはCortex 13:00 UIタグをレスポンス時に注入する。
 // Renderが inject-tenko-audit.js を経由せず render-webhook-server.js を直接起動しても有効。
-app.get(['/', '/index.html'], function(req, res, next) {
-  try {
-    var indexFile = path.join(__dirname, 'index.html');
+// index.html をレスポンス用に組み立てる（注入タグ込み）。/ と /index.html と /__version で同じ結果を使う。
+function buildIndexHtml() {
+  var indexFile = path.join(__dirname, 'index.html');
     var html = fs.readFileSync(indexFile, 'utf8');
     var scriptSrc = '/ofk3-cortex-priority-ui.js?v=20260923-1';
     if (html.indexOf('/ofk3-cortex-priority-ui.js') < 0) {
       var bodyPos = html.lastIndexOf('</body>');
-      if (bodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (bodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, bodyPos) + '  <script src="' + scriptSrc + '"></script>\n' + html.slice(bodyPos);
     }
     var twBoardScriptSrc = '/ofk3-time-window-board.js?v=20260923-driveraid';
     if (html.indexOf('/ofk3-time-window-board.js') < 0) {
       var twBodyPos = html.lastIndexOf('</body>');
-      if (twBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (twBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, twBodyPos) + '  <script src="' + twBoardScriptSrc + '"></script>\n' + html.slice(twBodyPos);
     }
     if (html.indexOf('/ofk3-bag-sheet.js') < 0) {
       var bagBodyPos = html.lastIndexOf('</body>');
-      if (bagBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (bagBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, bagBodyPos) + '  <script src="/ofk3-bag-sheet.js?v=20261014-bag2"></script>\n' + html.slice(bagBodyPos);
     }
     if (html.indexOf('/gds-fleet-audit-core.js') < 0) {
       var gdsCoreBodyPos = html.lastIndexOf('</body>');
-      if (gdsCoreBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (gdsCoreBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, gdsCoreBodyPos) + '  <script src="/gds-fleet-audit-core.js?v=20260921-1"></script>\n' + html.slice(gdsCoreBodyPos);
     }
     if (html.indexOf('/ofk3-gds-fleet-audit-ui.js') < 0) {
       var gdsUiBodyPos = html.lastIndexOf('</body>');
-      if (gdsUiBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (gdsUiBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, gdsUiBodyPos) + '  <script src="/ofk3-gds-fleet-audit-ui.js?v=20260921-1"></script>\n' + html.slice(gdsUiBodyPos);
     }
     if (html.indexOf('/harvest-core.js') < 0) {
       var hvCoreBodyPos = html.lastIndexOf('</body>');
-      if (hvCoreBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (hvCoreBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, hvCoreBodyPos) + '  <script src="/harvest-core.js?v=20261002-1"></script>\n' + html.slice(hvCoreBodyPos);
     }
     if (html.indexOf('/harvest-collectors-cortex.js') < 0) {
       var hvColBodyPos = html.lastIndexOf('</body>');
-      if (hvColBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (hvColBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, hvColBodyPos) + '  <script src="/harvest-collectors-cortex.js?v=20261002-1"></script>\n' + html.slice(hvColBodyPos);
     }
     if (html.indexOf('/ofk3-harvest-ui.js') < 0) {
       var hvUiBodyPos = html.lastIndexOf('</body>');
-      if (hvUiBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (hvUiBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, hvUiBodyPos) + '  <script src="/ofk3-harvest-ui.js?v=20261002-1"></script>\n' + html.slice(hvUiBodyPos);
     }
     if (html.indexOf('/harvest-collector-rolling60h.js') < 0) {
@@ -292,41 +292,63 @@ app.get(['/', '/index.html'], function(req, res, next) {
         html = html.slice(0, hvUiScript) + hvRollTag + html.slice(hvUiScript);
       } else {
         var hvRollBodyPos = html.lastIndexOf('</body>');
-        if (hvRollBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+        if (hvRollBodyPos < 0) throw new Error('index.html body closing tag not found');
         html = html.slice(0, hvRollBodyPos) + hvRollTag + html.slice(hvRollBodyPos);
       }
     }
     if (html.indexOf('/inoichi-core.js') < 0) {
       var inoCoreBodyPos = html.lastIndexOf('</body>');
-      if (inoCoreBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (inoCoreBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, inoCoreBodyPos) + '  <script src="/inoichi-core.js?v=20261003-1"></script>\n' + html.slice(inoCoreBodyPos);
     }
     if (html.indexOf('/inoichi-detection-core.js') < 0) {
       var inoDetCoreBodyPos = html.lastIndexOf('</body>');
-      if (inoDetCoreBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (inoDetCoreBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, inoDetCoreBodyPos) + '  <script src="/inoichi-detection-core.js?v=20261015-1"></script>\n' + html.slice(inoDetCoreBodyPos);
     }
     if (html.indexOf('/inoichi-detection-rules.js') < 0) {
       var inoDetRulesBodyPos = html.lastIndexOf('</body>');
-      if (inoDetRulesBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (inoDetRulesBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, inoDetRulesBodyPos) + '  <script src="/inoichi-detection-rules.js?v=20261015-1"></script>\n' + html.slice(inoDetRulesBodyPos);
     }
     if (html.indexOf('/inoichi-time-window-adapter.js') < 0) {
       var inoTwAdapterBodyPos = html.lastIndexOf('</body>');
-      if (inoTwAdapterBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (inoTwAdapterBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, inoTwAdapterBodyPos) + '  <script src="/inoichi-time-window-adapter.js?v=20261015-1"></script>\n' + html.slice(inoTwAdapterBodyPos);
     }
     if (html.indexOf('/inoichi-quality-dryrun.js') < 0) {
       var inoQualityBodyPos = html.lastIndexOf('</body>');
-      if (inoQualityBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (inoQualityBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, inoQualityBodyPos) + '  <script src="/inoichi-quality-dryrun.js?v=20261015-1"></script>\n' + html.slice(inoQualityBodyPos);
     }
     if (html.indexOf('/ofk3-inoichi-ui.js') < 0) {
       var inoUiBodyPos = html.lastIndexOf('</body>');
-      if (inoUiBodyPos < 0) return next(new Error('index.html body closing tag not found'));
+      if (inoUiBodyPos < 0) throw new Error('index.html body closing tag not found');
       html = html.slice(0, inoUiBodyPos) + '  <script src="/ofk3-inoichi-ui.js?v=20261015-1"></script>\n' + html.slice(inoUiBodyPos);
     }
+  return html;
+}
+
+app.get(['/', '/index.html'], function(req, res, next) {
+  try {
+    var html = buildIndexHtml();
+    // 前段・ブラウザに旧版HTMLが残らないよう、毎回再検証させる（ETagによる304は有効）
+    res.set('Cache-Control', 'no-cache');
     res.type('html').send(html);
+  } catch (e) {
+    next(e);
+  }
+});
+// バージョン確認用（読み取り専用）。公開するのはデプロイ済みコミットID(Renderが設定)と配信HTMLのSHA-256のみ。
+// 認証情報・環境変数・ファイルパスは返さない。
+app.get('/__version', function(req, res, next) {
+  try {
+    var commit = String(process.env.RENDER_GIT_COMMIT || '').trim();
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      commit: /^[0-9a-f]{7,40}$/i.test(commit) ? commit : null,
+      indexHtmlSha256: crypto.createHash('sha256').update(buildIndexHtml()).digest('hex')
+    });
   } catch (e) {
     next(e);
   }
