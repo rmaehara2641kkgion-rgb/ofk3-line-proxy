@@ -198,22 +198,39 @@
   // AssignSupportCoreに依存しない。シフト記号→Cycle定義を再定義しない）。
   // Route側で分類不能（未知prefix, cycleKeyがC1/C2/C3以外）の場合は
   // cycleClassified:false を返し、対象者一覧は作らない（勝手に分類しない）。
-  function buildAmazonNameRosterForCycle(entries, cycleKey, filterWorkersByCycleEligibilityFn) {
+  // 並び順: 着車時間（分）の昇順 → 同一着車時間内は従来どおり Amazon Name 順。
+  // 着車時間は arrivalMinutesFn(entry) で呼び出し側から注入する（本モジュールは
+  // 着車時間の定義＝SHIFT_MASTER を持たない）。数値以外（null/undefined/NaN）を返した場合は
+  // 「着車時間不明」とし、推定せず末尾に置く（arrivalUnknown:true）。
+  // arrivalMinutesFn 未指定の場合は従来どおり Amazon Name 順のみ（arrivalUnknown は付けない）。
+  function buildAmazonNameRosterForCycle(entries, cycleKey, filterWorkersByCycleEligibilityFn, arrivalMinutesFn) {
     var cycleNum = { C1: 1, C2: 2, C3: 3 }[cycleKey];
     if (!cycleNum || typeof filterWorkersByCycleEligibilityFn !== 'function') {
       return { roster: [], cycleClassified: false, stats: null };
     }
+    var useArrival = typeof arrivalMinutesFn === 'function';
     var result = filterWorkersByCycleEligibilityFn(entries || [], cycleNum);
     var roster = (result.eligible || []).map(function (w) {
-      return {
+      var item = {
         transportId: w.transportId,
         name: w.name,
         amazonName: w.amazonName || '',
         resolved: !!w.amazonName,
         shiftCode: w.shiftCode
       };
+      if (useArrival) {
+        var m = arrivalMinutesFn(w);
+        var known = typeof m === 'number' && isFinite(m);
+        item.arrivalMinutes = known ? m : null;
+        item.arrivalUnknown = !known;
+      }
+      return item;
     });
     roster.sort(function (a, b) {
+      if (useArrival) {
+        if (a.arrivalUnknown !== b.arrivalUnknown) return a.arrivalUnknown ? 1 : -1;
+        if (!a.arrivalUnknown && a.arrivalMinutes !== b.arrivalMinutes) return a.arrivalMinutes - b.arrivalMinutes;
+      }
       var an = a.amazonName || a.name || '';
       var bn = b.amazonName || b.name || '';
       return an.localeCompare(bn, 'ja');

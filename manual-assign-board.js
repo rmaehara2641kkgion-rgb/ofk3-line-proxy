@@ -179,11 +179,28 @@
     renderManualAssignBoard();
   }
 
+  // 着車時間（分）: index.html の既存 SHIFT_MASTER を参照（固定値は再定義しない）。
+  // シフト記号→SHIFT_MASTERキーは、既存の filterWorkersByCycleEligibility が付与する shiftCodeDisplay（正規化済み表記）を使う。
+  // SHIFT_MASTER 未定義・キー無し・arrival:null（他拠点応援等）は不明（null）を返し、推定しない。
+  function mabArrivalMinutes(entry) {
+    if (typeof SHIFT_MASTER === 'undefined' || !SHIFT_MASTER || !entry) return null;
+    var key = entry.shiftCodeDisplay; // filterWorkersByCycleEligibility が付与する正規化済み表記（〇/❽/b1/b2/bike/C1/C3）
+    var m = key ? SHIFT_MASTER[key] : null;
+    return m && typeof m.minutes === 'number' ? m.minutes : null;
+  }
+
+  function mabArrivalUnknownBadge(entry) {
+    return entry.arrivalUnknown
+      ? '<span class="text-amber-600 whitespace-nowrap shrink-0" title="着車時間が不明のため末尾に表示しています">着車時間不明</span>'
+      : '';
+  }
+
   function mabAmazonNameRowHtml(entry) {
     if (!entry.resolved) {
       return (
         '<div class="flex items-center justify-between gap-2 px-2 py-1.5 border-b border-border text-xs last:border-b-0 opacity-60">' +
           '<span class="min-w-0 truncate">' + escapeHtml(entry.name || entry.transportId) + '</span>' +
+          mabArrivalUnknownBadge(entry) +
           '<span class="text-amber-600 whitespace-nowrap shrink-0">Amazon Name未解決</span>' +
         '</div>'
       );
@@ -193,6 +210,7 @@
       '<div class="flex items-center justify-between gap-2 px-2 py-1.5 border-b border-border text-xs last:border-b-0">' +
         '<div class="flex items-center gap-2 min-w-0">' +
           '<span class="min-w-0 truncate">' + escapeHtml(entry.amazonName) + '</span>' +
+          mabArrivalUnknownBadge(entry) +
           (copied ? '<span class="text-emerald-600 font-bold whitespace-nowrap">✓ COPY</span>' : '') +
         '</div>' +
         '<button type="button" class="btn-secondary text-xs px-2 py-1 rounded shrink-0" onclick=\'mabCopyAmazonName(' + JSON.stringify(entry.transportId) + ')\'>コピー</button>' +
@@ -241,7 +259,7 @@
     var dateDisplay = sheet.dateLabel || sheet.sheetName;
 
     var cycleResult = ManualAssignBoardCore.buildAmazonNameRosterForCycle(
-      sheet.entries, cycleKey, AssignSupportCore.filterWorkersByCycleEligibility
+      sheet.entries, cycleKey, AssignSupportCore.filterWorkersByCycleEligibility, mabArrivalMinutes
     );
 
     if (!cycleResult.cycleClassified) {
