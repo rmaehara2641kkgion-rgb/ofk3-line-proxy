@@ -45,6 +45,8 @@
     FOLLOW_HEAVY_OVER_AVG_MIN: 30,
     FOLLOW_LIGHT_UNDER_AVG_MIN: 15,
     FOLLOW_MIN_SPARE_MIN: 20,
+    /** フォローする側（荷物を受け持つ側）の終了予測の延長上限（分）。超える提案は採用しない。設定可能・初期値30分 */
+    FOLLOW_MAX_EXTENSION_MINUTES: 30,
     /** エリア適合の基準日数（この日数以上の経験があるエリアを「適合」とする） */
     AREA_FIT_MIN_DAYS: 3,
     /** 再配置1プランあたりの最低経験値改善（加重経験日数の合計） */
@@ -531,7 +533,7 @@
       eligible.push(u);
     });
 
-    var rejected = { vehicle_or_slot: 0, below_threshold: 0, final_finish_worse: 0, time_window_worse: 0, constraint_violation: 0 };
+    var rejected = { vehicle_or_slot: 0, below_threshold: 0, final_finish_worse: 0, time_window_worse: 0, constraint_violation: 0, follower_overload: 0 };
     var candidates = [];
 
     for (var i = 0; i < eligible.length; i++) {
@@ -745,6 +747,12 @@
         var finalAfter = Math.max(hAfter.endMinutes, lAfter.endMinutes);
         var imp = round(finalBefore) - round(finalAfter);
         var totalDelta = round(H.before.deliveryMinutes + L.before.deliveryMinutes) - round(hAfter.deliveryMinutes + lAfter.deliveryMinutes);
+        // 個人負担の上限: フォローする側の終了予測の延長が上限を超える提案は、全体の最終終了が改善しても採用しない
+        var followerExtension = round(lAfter.endMinutes) - round(L.before.endMinutes);
+        if (isFinite(Number(cfg.FOLLOW_MAX_EXTENSION_MINUTES)) && followerExtension > Number(cfg.FOLLOW_MAX_EXTENSION_MINUTES)) {
+          rejected.follower_overload++;
+          return;
+        }
         // スワップと同じ原則: 合計配送時間が設定値以上改善・最終終了が悪化しない・稼働上限・時間指定
         if (totalDelta < cfg.MIN_IMPROVEMENT_MINUTES) {
           rejected.below_threshold++;
@@ -777,7 +785,11 @@
           totalDeliveryBeforeMinutes: round(H.before.deliveryMinutes + L.before.deliveryMinutes),
           totalDeliveryAfterMinutes: round(hAfter.deliveryMinutes + lAfter.deliveryMinutes),
           packagesMoved: take,
-          note: '荷物の受け渡し・追加の移動時間は含まない参考値です',
+          // 受け渡し時間・追加移動時間を算出できるデータ（受け渡し地点・所要時間）が現行システムに無いため、根拠のない値は設定しない
+          additionalTimeIncluded: false,
+          followerExtensionMinutes: followerExtension,
+          followerExtensionLimitMinutes: Number(cfg.FOLLOW_MAX_EXTENSION_MINUTES),
+          note: '追加所要時間（荷物の受け渡し・追加の移動）は含まれていない参考予測です。実際の終了はこれより遅くなる可能性があります',
           sides: [
             {
               driverName: H.driverName,

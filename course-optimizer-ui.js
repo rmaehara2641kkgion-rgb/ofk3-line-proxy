@@ -38,7 +38,8 @@
   }
   function fmtDelta(v) {
     if (!isNum(v)) return '算出不可';
-    return (v > 0 ? '-' : v < 0 ? '+' : '±') + Math.abs(v) + '分';
+    // 符号による誤認を防ぐため、言葉で表示する（値は正=短縮・負=延長のまま内部で保持）
+    return v > 0 ? v + '分短縮' : v < 0 ? Math.abs(v) + '分延長' : '変化なし';
   }
   function fmtPph(v) {
     return isNum(v) && v > 0 ? v.toFixed(1) + '個/h' : '能力データ不足';
@@ -132,7 +133,7 @@
       '<div class="card p-4 fade-in mb-3">' +
       '<div class="flex items-center gap-2 mb-2 flex-wrap">' +
       '<span class="optimization-badge">' + esc(opts.prefix) + (i + 1) + '</span>' +
-      (isFollow ? badge('フォロー', 'background:#D1FAE5;color:#065F46;') : badge('入替', 'background:#EDE9FE;color:#5B21B6;')) +
+      (isFollow ? badge('フォロー（追加所要時間を含まない参考予測）', 'background:#D1FAE5;color:#065F46;') : badge('入替', 'background:#EDE9FE;color:#5B21B6;')) +
       '<span class="text-xs text-emerald-600 font-medium">合計配送時間 ' + esc(fmtDelta(c.totalImprovementMinutes)) + '</span>' +
       '<span class="text-xs text-emerald-600 font-medium">最終終了 ' + esc(fmtTime(c.finalFinishBefore)) + ' → ' + esc(fmtTime(c.finalFinishAfter)) +
       '（' + esc(fmtDelta(c.finalFinishImprovementMinutes)) + '）</span>' +
@@ -146,7 +147,8 @@
       twLine +
       constraintLine(c) +
       (c.worsenWarning ? '<p class="text-xs text-amber-600 mt-1">⚠️ ' + esc(c.worsenWarning) + '</p>' : '') +
-      (c.note ? '<p class="text-xs text-ink-lighter mt-1">' + esc(c.note) + '</p>' : '') +
+      (c.note ? '<p class="text-xs mt-1 ' + (c.additionalTimeIncluded === false ? 'text-amber-600' : 'text-ink-lighter') + '">' + (c.additionalTimeIncluded === false ? '⚠️ ' : '') + esc(c.note) + '</p>' : '') +
+      (isFollow && isNum(c.followerExtensionMinutes) ? '<p class="text-xs text-ink-lighter mt-1">フォローする側の終了予測: ' + esc(fmtDelta(-c.followerExtensionMinutes)) + '（上限 ' + esc(c.followerExtensionLimitMinutes) + '分延長）</p>' : '') +
       '</div>'
     );
   }
@@ -170,7 +172,7 @@
     var h = '<div class="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs mb-3">';
     h += '<p class="font-bold mb-1">能力ベース最適化（ドライバー配送能力 個/h に基づく）</p>';
     h += '<p>評価対象 <strong>' + esc(s.evaluableCount) + '</strong>名 / 能力データ不足で除外 <strong>' + esc(s.capabilityInsufficientCount) + '</strong>名 / 個別候補 <strong>' + esc(s.candidateCount) + '</strong>件 / 同時実行プラン <strong>' + esc(s.planActionCount) + '</strong>件（合計配送時間 ' + esc(fmtDelta(res.plan.totalImprovementMinutes)) + ' / 最終終了の最大短縮 ' + esc(fmtMin(res.plan.maxFinalFinishImprovementMinutes)) + '）</p>';
-    h += '<p class="text-ink-lighter mt-1">採用条件: 合計配送時間が' + esc(cfg.MIN_IMPROVEMENT_MINUTES) + '分以上短縮・最終終了時刻が悪化しない・稼働上限を超えない・時間指定リスクが悪化しない。稼働上限・所属などデータが無い項目は「制約未確認・要手動確認」と表示します（要手動確認 候補 ' + esc(s.manualCheckCandidateCount) + '件 / プラン ' + esc(s.manualCheckPlanActionCount) + '件）。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持。能力値が無い場合は補完せず除外します。</p></div>';
+    h += '<p class="text-ink-lighter mt-1">採用条件: 合計配送時間が' + esc(cfg.MIN_IMPROVEMENT_MINUTES) + '分以上短縮・最終終了時刻が悪化しない・稼働上限を超えない・時間指定リスクが悪化しない。稼働上限・所属などデータが無い項目は「制約未確認・要手動確認」と表示します（要手動確認 候補 ' + esc(s.manualCheckCandidateCount) + '件 / プラン ' + esc(s.manualCheckPlanActionCount) + '件）。車両区分・Cycle・出発時刻差' + esc(cfg.TIME_SLOT_MINUTES) + '分以内を維持。フォロー提案は、フォローする側の終了予測の延長が' + esc(cfg.FOLLOW_MAX_EXTENSION_MINUTES) + '分以内のものに限ります。フォロー提案の時間は、荷物の受け渡し・追加移動の時間を含まない参考予測です。能力値が無い場合は補完せず除外します。</p></div>';
     var plan = res.plan.actions;
     if (!res.candidates.length) {
       h += '<div class="text-center py-10"><p class="text-sm text-ink-lighter">現在のアサインから、条件を満たす入替・フォロー提案はありません。</p></div>';
@@ -500,6 +502,12 @@
     return isFinite(v) && v >= 0 ? v : Core.DEFAULT_CONFIG.MIN_IMPROVEMENT_MINUTES;
   }
 
+  function readFollowMaxExtension() {
+    var el = root.document && root.document.getElementById('opt-follow-max-extension');
+    var v = el ? parseFloat(el.value) : NaN;
+    return isFinite(v) && v >= 0 ? v : Core.DEFAULT_CONFIG.FOLLOW_MAX_EXTENSION_MINUTES;
+  }
+
   function paint() {
     var container = root.document.getElementById('optimization-results');
     var empty = root.document.getElementById('optimization-empty');
@@ -520,7 +528,7 @@
       root.alert('先にドライバー実績データをアップロードしてください');
       return;
     }
-    state.result = computeAll(env, { MIN_IMPROVEMENT_MINUTES: readMinImprovement() });
+    state.result = computeAll(env, { MIN_IMPROVEMENT_MINUTES: readMinImprovement(), FOLLOW_MAX_EXTENSION_MINUTES: readFollowMaxExtension() });
     paint();
   }
 

@@ -138,7 +138,8 @@ function twoRoutes() {
 
 // ===== 3b. フォロー提案（既存機能）: 同じモデルで評価・能力不明は対象外 =====
 (function follow() {
-  const res = Core.buildCapabilityPlan({ routes: twoRoutes() });
+  // 延長上限は別テストで検証。ここでは上限を外して既存挙動を確認する
+  const res = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 999 } });
   const f = res.candidates.find((c) => c.type === 'follow');
   ok(!!f, 'フォロー候補が出る');
   eq(f.sides[0].role, 'heavy', '重い側');
@@ -147,10 +148,41 @@ function twoRoutes() {
   eq(f.totalImprovementMinutes, f.totalDeliveryBeforeMinutes - f.totalDeliveryAfterMinutes, '合計配送時間の短縮は 前-後 と一致（表示の整合）');
   ok(f.sides[1].endDeltaMinutes < 0, 'フォローを受ける側の終了は遅くなる（双方の影響を表示）');
   eq(res.plan.actions.filter((a) => a.driverKeys.indexOf('id:1') >= 0).length, 1, '同一ドライバーはプランに1回だけ');
-  const far = Core.buildCapabilityPlan({ routes: twoRoutes() }, { distanceKm: () => 25 });
+  const far = Core.buildCapabilityPlan({ routes: twoRoutes() }, { distanceKm: () => 25, config: { FOLLOW_MAX_EXTENSION_MINUTES: 999 } });
   ok(!far.candidates.some((c) => c.type === 'follow'), '距離が遠いフォローは提案しない');
   const nocap = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 不明', null, { driverId: 1 }), 100), route('DCX02', fast, 60)] });
   eq(nocap.candidates.length, 0, '能力不明を含むフォローは提案しない');
+})();
+
+// ===== 3c. フォロー: 個人負担（フォローする側の延長）上限 / 追加所要時間の扱い =====
+(function followerLimit() {
+  eq(Core.DEFAULT_CONFIG.FOLLOW_MAX_EXTENSION_MINUTES, 30, '延長上限の初期値は30分');
+  // 既定(30分)では、フォローする側が +54分 延びる提案は不採用（全体の最終終了が改善していても）
+  const def = Core.buildCapabilityPlan({ routes: twoRoutes() });
+  ok(!def.candidates.some((c) => c.type === 'follow'), '延長が上限超過のフォローは採用しない');
+  ok(def.rejectedCounts.follower_overload >= 1, '却下理由 follower_overload を集計');
+  // 上限を緩めれば採用され、延長分・上限値・追加時間未算入が明示される
+  const loose = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 90 } });
+  const f = loose.candidates.find((c) => c.type === 'follow');
+  ok(!!f, '上限90分なら採用');
+  ok(f.followerExtensionMinutes > 30 && f.followerExtensionMinutes <= 90, '延長分を保持');
+  eq(f.followerExtensionLimitMinutes, 90, '上限値を保持');
+  eq(f.additionalTimeIncluded, false, '追加所要時間（受け渡し・追加移動）は含まれない');
+  ok(f.note.indexOf('追加所要時間') >= 0 && f.note.indexOf('含まれていない') >= 0, '参考予測であることを明示');
+  // 上限ちょうどは採用（境界）、1分下回ると不採用
+  const edge = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: f.followerExtensionMinutes } });
+  ok(edge.candidates.some((c) => c.type === 'follow'), '延長=上限は採用');
+  const under = Core.buildCapabilityPlan({ routes: twoRoutes() }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: f.followerExtensionMinutes - 1 } });
+  ok(!under.candidates.some((c) => c.type === 'follow'), '延長が上限を1分でも超えれば不採用');
+  // 稼働上限が不明なら引き続き要手動確認
+  ok(f.unconfirmed.some((u) => u.code === 'duty_limit') && f.constraintStatus === 'manual_check', '稼働上限不明は要手動確認のまま');
+  // 稼働上限超過は従来どおり却下
+  const dl = (v) => Object.assign({ vehicleClass: 'Standard', cycles: [1, 2, 3], arrivalMinutes: 480, affiliation: 'P1', dutyLimitEndMinutes: v });
+  const ok2 = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, dl(1200))), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, dl(1200))), 60)] }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 90 } });
+  ok(ok2.candidates.some((c) => c.type === 'follow'), '稼働上限内なら採用');
+  const ng = Core.buildCapabilityPlan({ routes: [route('DCX01', drv('架空 遅田', 20, Object.assign({ driverId: 1 }, dl(1200))), 100), route('DCX02', drv('架空 速川', 25, Object.assign({ driverId: 2 }, dl(13 * 60 + 5))), 60)] }, { config: { FOLLOW_MAX_EXTENSION_MINUTES: 90 } });
+  ok(!ng.candidates.some((c) => c.type === 'follow'), '稼働上限超過は従来どおり却下');
+  assertClean([def, loose, edge, under, ok2, ng], 'フォロー上限');
 })();
 
 // ===== 4. 能力データ不足は除外（補完しない）・NaN/undefined/null =====

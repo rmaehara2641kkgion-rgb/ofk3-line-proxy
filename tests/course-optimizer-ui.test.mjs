@@ -185,6 +185,21 @@ ok(UI._render.renderCapability(evil).indexOf('<img') < 0, '氏名の HTML はエ
   ok(!/NaN|undefined|null/.test(h1 + h2), '描画に NaN/undefined/null なし');
 })();
 
+// 6c. 時間表示は符号でなく言葉（短縮 / 延長 / 変化なし）。内部値は変更しない
+(function timeWording() {
+  const R = UI._render;
+  const mk = (total, fin, endDelta) => ({ type: 'follow', totalImprovementMinutes: total, finalFinishImprovementMinutes: fin, finalFinishBefore: '14:00', finalFinishAfter: '13:50', packagesMoved: 5, additionalTimeIncluded: false, followerExtensionMinutes: 12, followerExtensionLimitMinutes: 30, note: '追加所要時間（荷物の受け渡し・追加の移動）は含まれていない参考予測です。実際の終了はこれより遅くなる可能性があります', constraintStatus: 'manual_check', unconfirmed: [{ code: 'duty_limit', label: '稼働上限' }], sides: [{ driverName: '架空 甲', capability: 20, fromRouteCodes: ['DCX01'], toRouteCodes: ['DCX01'], beforeEnd: '14:00', afterEnd: '13:50', endDeltaMinutes: endDelta, beforeDeliveryMinutes: 100, afterDeliveryMinutes: 90 }, { driverName: '架空 乙', capability: 25, fromRouteCodes: ['DCX02'], toRouteCodes: ['DCX02'], beforeEnd: '12:00', afterEnd: '12:12', endDeltaMinutes: -12, beforeDeliveryMinutes: 60, afterDeliveryMinutes: 72 }], inPlan: true });
+  const h = R.renderCandidate(mk(10, 10, 10), 0, { prefix: 'プラン', showPlanFlag: false });
+  ok(h.indexOf('10分短縮') >= 0, '10分短縮');
+  ok(h.indexOf('12分延長') >= 0, '延長は「12分延長」');
+  ok(!/[+\-]\d+分/.test(h.replace(/<[^>]*>/g, '')), '符号付き分表記（-10分/+63分）を使わない');
+  const hz = R.renderCandidate(mk(0, 0, 0), 0, { prefix: 'プラン', showPlanFlag: false });
+  ok(hz.indexOf('変化なし') >= 0, '0分は変化なし');
+  ok(h.indexOf('追加所要時間') >= 0 && h.indexOf('含まれていない参考予測') >= 0, 'フォローは追加所要時間を含まない参考予測と明示');
+  ok(h.indexOf('上限 30分延長') >= 0, '延長上限を表示');
+  ok(!/NaN|undefined|null/.test(h + hz), 'NaN/undefined/null なし');
+})();
+
 // 7. 事前条件: アサイン未取込ならアラートして終了（既存挙動の維持）
 globalThis.assignmentData = [];
 UI.run();
